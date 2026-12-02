@@ -1,0 +1,81 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Invoice;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Support\PrivateFiles;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Str;
+
+/**
+ * Genera el PDF de una cotización y lo guarda en el disco privado. Cada
+ * cotización tiene un solo PDF que se reemplaza cuando cambia.
+ */
+class InvoiceGenerator
+{
+    /**
+     * Regenera el PDF después de guardar cambios. Si falla, se reporta pero
+     * no se interrumpe la petición: la descarga lo vuelve a generar.
+     */
+    public function refresh(Order $order): void
+    {
+        rescue(fn () => $this->generate($order));
+    }
+
+    public function generate(Order $order): Invoice
+    {
+        $pdf = Pdf::loadHTML($this->html($order))
+            ->setPaper('letter')
+            // Incrusta solo los caracteres usados de la fuente (~900 KB → decenas de KB)
+            ->setOption('isFontSubsettingEnabled', true);
+
+        // Número de página en el pie (dompdf lo dibuja después de maquetar)
+        $dompdf = $pdf->getDomPDF();
+        $dompdf->render();
+        $dompdf->getCanvas()->page_text(520, 770, 'Página {PAGE_NUM} de {PAGE_COUNT}', 'DejaVu Sans', 7, [0.45, 0.45, 0.45]);
+
+        $path = Invoice::DIR.'/'.$this->fileName($order);
+        $disk = PrivateFiles::disk();
+        $disk->put($path, $dompdf->output());
+
+        $invoice = Invoice::firstOrNew(['order_id' => $order->id]);
+        // Si cambió el nombre (p. ej. se editó el cliente), se borra el PDF anterior
+        if ($invoice->file_path && $invoice->file_path !== $path) {
+            $disk->delete($invoice->file_path);
+        }
+        $invoice->file_path = $path;
+        $invoice->save();
+        $invoice->touch(); // fecha de la última generación
+
+        return $invoice;
+    }
+
+    /** Nombre del PDF: COT_12_JUAN_PEREZ.pdf (sin acentos, espacios ni símbolos). */
+    public function fileName(Order $order): string
+    {
+        $clean = fn (?string $value) => preg_replace('/[^A-Z0-9]/', '', Str::upper(Str::ascii($value ?? '')));
+        $name = collect([$order->customer->first_name, $order->customer->last_name])
+            ->map($clean)
+            ->filter()
+            ->join('_');
+
+        return "COT_{$order->id}_{$name}.pdf";
+    }
+
+    /** HTML del PDF (separado para poder probar su contenido). */
+    public function html(Order $order): string
+    {
+        $order->load([
+            'customer', 'status', 'items.product.unit', 'payments',
+            'delivery.station.transportLine.transportSystem',
+        ])->loadSum('payments as paid', 'amount');
+
+        return view('pdf.invoice', [
+            'order' => $order,
+            'business' => config('business'),
+            'paymentMethods' => Payment::METHODS,
+        ])->render();
+    }
+}

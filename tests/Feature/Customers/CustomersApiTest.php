@@ -1,0 +1,213 @@
+<?php
+
+use App\Models\Customer;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
+
+function validCustomerPayload(array $overrides = []): array
+{
+    return array_merge([
+        'first_name' => 'Ana',
+        'last_name' => 'López',
+        'email' => 'ana@example.com',
+        'phone' => '5512345678',
+    ], $overrides);
+}
+
+it('rechaza peticiones sin token', function () {
+    $this->getJson('/api/customers')->assertUnauthorized();
+    $this->postJson('/api/customers', [])->assertUnauthorized();
+});
+
+describe('con sesión', function () {
+    beforeEach(function () {
+        Sanctum::actingAs(User::factory()->create());
+    });
+
+    describe('GET /api/customers', function () {
+        it('lista los clientes ordenados por nombre y apellido', function () {
+            Customer::factory()->create(['first_name' => 'Zoe', 'last_name' => 'Ruiz']);
+            Customer::factory()->create(['first_name' => 'Ana', 'last_name' => 'Torres']);
+            Customer::factory()->create(['first_name' => 'Ana', 'last_name' => 'Báez']);
+
+            $this->getJson('/api/customers')
+                ->assertOk()
+                ->assertJsonCount(3)
+                ->assertJsonPath('0.last_name', 'Báez')
+                ->assertJsonPath('1.last_name', 'Torres')
+                ->assertJsonPath('2.first_name', 'Zoe')
+                ->assertJsonStructure([['id', 'first_name', 'last_name', 'email', 'phone']]);
+        });
+
+        it('filtra con ?search= por nombre, apellido, correo o teléfono', function () {
+            Customer::factory()->create(['first_name' => 'Ana', 'email' => 'ana@x.com']);
+            Customer::factory()->create(['last_name' => 'Anaya', 'email' => 'b@x.com']);
+            Customer::factory()->create(['first_name' => 'Luis', 'last_name' => 'Pérez', 'email' => 'luis@x.com', 'phone' => '5599990000']);
+
+            $this->getJson('/api/customers?search=ana')->assertOk()->assertJsonCount(2);
+            $this->getJson('/api/customers?search=9999')->assertOk()->assertJsonCount(1)
+                ->assertJsonPath('0.first_name', 'Luis');
+        });
+    });
+
+    describe('POST /api/customers', function () {
+        it('crea un cliente', function () {
+            $this->postJson('/api/customers', validCustomerPayload())
+                ->assertCreated()
+                ->assertJsonPath('first_name', 'Ana')
+                ->assertJsonPath('email', 'ana@example.com');
+
+            $this->assertDatabaseHas('customers', ['email' => 'ana@example.com', 'phone' => '5512345678']);
+        });
+
+        it('acepta el correo vacío', function () {
+            $this->postJson('/api/customers', validCustomerPayload(['email' => null]))
+                ->assertCreated()
+                ->assertJsonPath('email', null);
+
+            // Vacío en un formulario también cuenta como sin correo
+            $this->postJson('/api/customers', validCustomerPayload(['email' => '  ', 'phone' => '5500000000']))
+                ->assertCreated()
+                ->assertJsonPath('email', null);
+        });
+
+        it('permite varios clientes sin correo', function () {
+            Customer::factory()->create(['email' => null]);
+
+            $this->postJson('/api/customers', validCustomerPayload(['email' => null]))->assertCreated();
+
+            expect(Customer::whereNull('email')->count())->toBe(2);
+        });
+
+        it('exige el teléfono', function (?string $phone) {
+            $this->postJson('/api/customers', validCustomerPayload(['phone' => $phone]))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone']);
+        })->with(['null' => [null], 'vacío' => [''], 'espacios' => ['   ']]);
+
+        it('guarda el correo en minúsculas y sin espacios', function () {
+            $this->postJson('/api/customers', validCustomerPayload(['email' => '  Ana@Example.COM ']))
+                ->assertCreated()
+                ->assertJsonPath('email', 'ana@example.com');
+        });
+
+        it('valida campos obligatorios', function () {
+            $this->postJson('/api/customers', [])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['first_name', 'last_name', 'phone'])
+                ->assertJsonMissingValidationErrors(['email']);
+        });
+
+        it('valida formato de correo y largo del teléfono', function () {
+            $this->postJson('/api/customers', validCustomerPayload([
+                'email' => 'no-es-correo',
+                'phone' => str_repeat('1', 21),
+            ]))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['email', 'phone']);
+        });
+
+        it('no permite correo duplicado, sin importar mayúsculas', function () {
+            Customer::factory()->create(['email' => 'ana@example.com']);
+
+            $this->postJson('/api/customers', validCustomerPayload(['email' => 'ANA@example.com']))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['email']);
+        });
+    });
+
+    describe('GET /api/customers/{id}', function () {
+        it('muestra un cliente', function () {
+            $customer = Customer::factory()->create();
+
+            $this->getJson("/api/customers/{$customer->id}")
+                ->assertOk()
+                ->assertJsonPath('id', $customer->id)
+                ->assertJsonPath('email', $customer->email);
+        });
+
+        it('responde 404 si no existe', function () {
+            $this->getJson('/api/customers/999')->assertNotFound();
+        });
+    });
+
+    describe('PUT /api/customers/{id}', function () {
+        it('actualiza un cliente conservando su propio correo', function () {
+            $customer = Customer::factory()->create(['email' => 'ana@example.com']);
+
+            $this->putJson("/api/customers/{$customer->id}", validCustomerPayload(['first_name' => 'Ana María']))
+                ->assertOk()
+                ->assertJsonPath('first_name', 'Ana María')
+                ->assertJsonPath('email', 'ana@example.com');
+        });
+
+        it('exige todos los campos obligatorios', function () {
+            $customer = Customer::factory()->create();
+
+            $this->putJson("/api/customers/{$customer->id}", ['first_name' => 'Solo nombre'])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['last_name', 'phone'])
+                ->assertJsonMissingValidationErrors(['email']);
+        });
+
+        it('puede quitar el correo, pero no el teléfono', function () {
+            $customer = Customer::factory()->create(['email' => 'ana@example.com']);
+
+            $this->patchJson("/api/customers/{$customer->id}", ['email' => null])
+                ->assertOk()
+                ->assertJsonPath('email', null);
+
+            $this->patchJson("/api/customers/{$customer->id}", ['phone' => null])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone']);
+        });
+
+        it('no permite tomar el correo de otro cliente', function () {
+            Customer::factory()->create(['email' => 'ocupado@example.com']);
+            $customer = Customer::factory()->create();
+
+            $this->putJson("/api/customers/{$customer->id}", validCustomerPayload(['email' => 'ocupado@example.com']))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['email']);
+        });
+    });
+
+    describe('PATCH /api/customers/{id}', function () {
+        it('permite actualizar un solo campo', function () {
+            $customer = Customer::factory()->create();
+
+            $this->patchJson("/api/customers/{$customer->id}", ['phone' => '5500000000'])
+                ->assertOk()
+                ->assertJsonPath('phone', '5500000000')
+                ->assertJsonPath('email', $customer->email);
+        });
+    });
+
+    describe('DELETE /api/customers/{id}', function () {
+        it('elimina un cliente sin cotizaciones', function () {
+            $customer = Customer::factory()->create();
+
+            $this->deleteJson("/api/customers/{$customer->id}")->assertNoContent();
+
+            $this->assertModelMissing($customer);
+        });
+
+        it('no elimina un cliente que tiene cotizaciones', function () {
+            $customer = Customer::factory()->create();
+
+            // Cuando exista OrderFactory, se reemplaza por Order::factory()->for($customer)
+            $statusId = DB::table('order_statuses')->insertGetId(['name' => 'En curso']);
+            DB::table('orders')->insert([
+                'customer_id' => $customer->id, 'order_status_id' => $statusId,
+                'order_date' => now()->toDateString(), 'total' => 1,
+            ]);
+
+            $this->deleteJson("/api/customers/{$customer->id}")
+                ->assertStatus(409)
+                ->assertJsonPath('message', fn ($m) => str_contains($m, 'cotizaciones'));
+
+            $this->assertModelExists($customer);
+        });
+    });
+});
