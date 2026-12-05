@@ -18,7 +18,7 @@ function feeOrderPayload(float|string $price, bool $delivery = true, array $over
     return array_merge([
         'customer_id' => Customer::factory()->create()->id,
         'order_date' => '2026-12-01',
-        'order_status_id' => OrderStatus::factory()->create()->id,
+        'order_status_id' => orderStatusId(),
         'items' => [[
             'product_id' => Product::factory()->create()->id,
             'quantity' => 1, 'width' => 0, 'height' => 0, 'unit_price' => $price,
@@ -100,10 +100,12 @@ describe('con sesión', function () {
 
         it('el anticipo puede cubrir la cuota, pero no pasarse del total', function () {
             $this->postJson('/api/orders', feeOrderPayload(100, overrides: [
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => 125, 'method' => 'efectivo'],
             ]))->assertCreated()->assertJsonPath('paid', '125.00');
 
             $this->postJson('/api/orders', feeOrderPayload(100, overrides: [
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => 125.01, 'method' => 'efectivo'],
             ]))
                 ->assertUnprocessable()

@@ -13,7 +13,7 @@ class OrderStatusFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => fake()->randomElement(['En curso', 'Para entrega', 'Entregado', 'Cancelado']),
+            'name' => fake()->randomElement(OrderStatus::NAMES),
             'description' => null,
         ];
     }

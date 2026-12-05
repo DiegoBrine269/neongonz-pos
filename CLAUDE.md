@@ -1,3 +1,268 @@
+# Neón Gonz POS — Backend (Laravel)
+
+API del punto de venta de Neón Gonz (letreros de neón). El frontend (React + Vite) vive en
+`../react-neongonz-pos` y consume esta API en `http://localhost:8000/api` desde otro origen (CORS).
+
+Código, mensajes de validación, comentarios y nombres de pruebas en **español**.
+
+## Stack
+
+PHP 8.4 · Laravel 13 · Sanctum (tokens Bearer) · PostgreSQL en desarrollo, SQLite en memoria en
+pruebas · `brick/math` para dinero · `barryvdh/laravel-dompdf` · Pest 4 · Pint · Disco privado
+`local` en desarrollo y Cloudflare R2 (`league/flysystem-aws-s3-v3`) en producción.
+
+## Comandos
+
+```bash
+php artisan serve                     # http://localhost:8000/api
+php artisan db:seed                   # unidades y estados de cotización
+php artisan app:sync-stations         # estaciones de transporte desde la API de CDMX
+
+# Pruebas: el PHP de esta máquina no carga pdo_sqlite, así que `php artisan test` falla
+php -d extension=pdo_sqlite -d extension=sqlite3 vendor/bin/pest
+php -d extension=pdo_sqlite -d extension=sqlite3 vendor/bin/pest --filter=Invoices
+
+# Formato: solo los archivos tocados, nunca carpetas completas ni --dirty (ver abajo)
+vendor/bin/pint app/Http/Controllers/OrdersController.php
+```
+
+## Reglas importantes
+
+- **El repo no tiene commits** (todo está sin seguimiento en git). No hay forma de revertir: no
+  uses `git stash`, `git checkout`, `git clean` ni nada destructivo. Por lo mismo, `pint --dirty`
+  formatea todo el repo; pasa los archivos explícitamente.
+- La BD de desarrollo original es `neongonz_pos` y es la fuente de verdad del esquema. No la
+  modifiques para pruebas.
+- Dinero siempre con `BigDecimal` (nunca `float`), redondeo `RoundingMode::HalfUp` a centavos.
+  Columnas `decimal(10,2)`: máximo $99,999,999.99 (`StoreOrderRequest::MAX_MONEY`). Los montos
+  salen como string con 2 decimales (`"1500.00"`).
+- Subtotales, total y `unit_cost` los calcula el servidor; nunca se aceptan del cliente.
+
+## Modelo de datos
+
+`?` = admite nulos.
+
+| Tabla | Columnas | Notas |
+|---|---|---|
+| `customers` | first_name, last_name, email?, phone | `phone` obligatorio; `email` opcional y único entre los que lo tienen. |
+| `orders` | customer_id, order_date, order_status_id, total, delivery_fee | "Cotización"/"orden". `total` = productos + `delivery_fee`. |
+| `order_statuses` | name, description? | Catálogo con IDs fijos (`OrderStatus::NAMES`, `OrderStatusSeeder`): 1 Pendiente de pago, 2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega, 5 Finalizada, 6 Cancelada. |
+| `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm; 0 si el producto no se cotiza por medidas. |
+| `payments` | order_id, amount, payment_date, method, reference?, notes? | Métodos en `Payment::METHODS`. |
+| `products` | product_category_id, unit_id, requires_dimensions, name, sku?, description?, photo?, price?, cost?, is_active | `photo` es ruta en el disco privado. `requires_dimensions` (default false): se cotiza por medidas. |
+| `product_categories` | name, description?, is_active | |
+| `units` | name, symbol | |
+| `deliveries` | order_id, station_id, delivery_datetime | Sin timestamps. Una por cotización en la API. |
+| `stations` | name, transport_line_id | Generado por `app:sync-stations`. |
+| `transport_lines` | line_number, color?, transport_system_id | `color` solo en Metro. |
+| `transport_systems` | name, icon? | Metro, Metrobús, RTP, Trolebús, Tren Ligero, Cablebús. |
+| `invoices` | order_id, file_path | PDF de la cotización; uno por cotización. |
+
+```
+Customer 1─* Order *─1 OrderStatus
+Order 1─* OrderItem *─1 Product *─1 ProductCategory
+                              └──*─1 Unit
+Order 1─* Payment
+Order 1─* Delivery *─1 Station *─1 TransportLine *─1 TransportSystem
+Order 1─* Invoice
+```
+
+En `Order` las relaciones se llaman `customer`, `status` (no `order_status`), `items`, `payments`;
+`delivery()` e `invoice()` son `HasOne` (la primera entrega y el último PDF) y `deliveries()` /
+`invoices()` las `HasMany`.
+
+## Reglas de negocio
+
+**Subtotal de una partida (`OrderItem::calculateSubtotal`)**
+- Depende de `products.requires_dimensions` ("se cotiza por medidas"):
+  - **true:** ancho y alto (cm) son obligatorios y > 0 (`StoreOrderRequest::validateDimensions`,
+    422 en `items.N.width`/`items.N.height`); subtotal `(ancho/100) × (alto/100) × cantidad × precio`.
+  - **false:** no se piden; si llegan se ignoran y se guardan en 0. Subtotal `cantidad × precio`.
+- Al editar, una partida guardada que **conserva su producto** se cobra como se guardó
+  (`OrderItem::chargedByArea`: tiene ancho y alto), aunque el producto haya cambiado de "por medidas" o
+  no (`UpdateOrderRequest::itemByArea`). Las partidas nuevas o que cambian de producto usan el valor
+  actual del producto.
+- La migración `2026_12_04_000000` marcó como "por medidas" los productos que ya tenían partidas con
+  ancho y alto.
+- Al editar, una partida conserva su `unit_cost` si no cambia de producto.
+- Cada subtotal y el total deben caber en `decimal(10,2)`; si una partida se pasa, ese error basta y
+  no se repite en el total.
+
+**Cuota de entrega (`Order::deliveryFeeFor`)**
+- $25.00 (`Order::DELIVERY_FEE`) si hay entrega **y** los productos suman menos de $500.00
+  (`Order::DELIVERY_FEE_BELOW`); con $500 exactos no se cobra. Se guarda en `delivery_fee` y entra
+  en `total`.
+- Se recalcula al crear y cuando cambian partidas o entrega; cambiar solo el estado no la recalcula.
+  Las cotizaciones anteriores a la cuota no se recalcularon.
+- Los montos están repetidos en el frontend (`DELIVERY_FEE_NOTE`): si cambian, cambia ambos.
+
+**Estado al crear (`OrderStatus::allowedOnCreate`, validado en `StoreOrderRequest`)**
+- Sin anticipo, la orden solo puede crearse como **1 Pendiente de pago**.
+- Con anticipo, solo **2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega o 5 Finalizada**
+  (nunca 1 ni 6). Si no se cumple: 422 en `order_status_id`.
+- Solo aplica al crear; al editar (`PATCH /orders/{id}`) se puede cambiar a cualquier estado, salvo
+  que una orden **pagada** (pagado >= total) no puede quedar en **1 Pendiente de pago**: 422 en
+  `order_status_id` (`UpdateOrderRequest::validateStatusWhenPaid`). Solo se revisa si la petición
+  manda `order_status_id`, con el total nuevo si también cambian partidas o entrega.
+- El frontend replica la regla (`allowedStatusIds` en `orderSchema.js`); si cambia, cambia ambos.
+
+**Pagos**
+- Anticipo opcional al crear (`payment` en `POST /orders`); sin fecha toma la de la cotización.
+- La suma de pagos no puede pasar del total; al editar un pago, ese pago no cuenta contra el saldo.
+- Al editar la cotización, el nuevo total no puede quedar por debajo de lo pagado.
+
+**Entregas**
+- `delivery` opcional: `{ station_id, delivery_datetime: "YYYY-MM-DD HH:MM" }` (acepta la `T`).
+- Al editar: sin `delivery` no se toca; con datos se asigna/cambia; con `null` (o vacío en multipart)
+  se quita. Se rechazan llaves de más (p. ej. `order_id`).
+- No puede ser antes de la fecha de la cotización.
+- La hora se guarda tal como se captura (local, sin zona; `APP_TIMEZONE` es UTC).
+
+**Productos y catálogos**
+- No se cotiza un producto desactivado; una partida existente sí puede conservarlo al editar.
+- `DELETE` responde **409** si está en uso (producto con partidas, categoría o unidad con productos).
+- `GET /product-categories` devuelve solo activas; `?all=1` todas.
+
+**Eliminar una cotización:** 409 si tiene pagos; si no, se borran con ella partidas, archivos de
+arte, entrega y PDF.
+
+## API
+
+Todo bajo `/api`; salvo `register` y `login`, requiere `Authorization: Bearer <token>`. Errores de
+validación: 422 estándar de Laravel en español (llaves como `items.0.product_id`).
+
+| Método | Ruta | Notas |
+|---|---|---|
+| POST | `/register`, `/login`, `/logout` | Devuelven/revocan el token. |
+| GET | `/user` | |
+| CRUD | `/customers` | `?search=` nombre, apellido, correo o teléfono (`Customer::scopeMatching`: cada palabra en cualquier campo; si parece teléfono, solo dígitos: "55 1234-56" encuentra "5512345678"). |
+| CRUD | `/products` | `?active=`, `?product_category_id=`, `?search=` (nombre o SKU). Foto por multipart. |
+| CRUD | `/product-categories`, `/units` | |
+| GET | `/order-statuses`, `/payment-methods` | `payment-methods`: `[{ value, label }]`. |
+| GET | `/orders` | Paginado. `?customer_id=`, `?order_status_id=`, `?from=`, `?to=`, `?payment_status=pending\|paid`, `?search=` (folio `#12` o cliente con `Customer::scopeMatching`), `?per_page=` (máx. 100). |
+| POST | `/orders` | `items[]`, `payment` y `delivery` opcionales. Multipart si hay archivos de arte. |
+| GET | `/orders/{id}` | Detalle con cliente, estado, partidas, pagos, `paid` y entrega. |
+| PUT/PATCH | `/orders/{id}` | PUT: todo (partidas que no vengan se eliminan; `items.*.id` identifica las existentes). PATCH: solo lo que venga. |
+| DELETE | `/orders/{id}` | Ver reglas. |
+| GET | `/orders/{id}/invoice` | Descarga el PDF (ver abajo). |
+| GET/POST | `/orders/{id}/payments` | |
+| GET/PUT/PATCH/DELETE | `/payments/{id}` | Rutas *shallow*. |
+| GET | `/stations` | `?search=` (cada palabra), `?transport_system_id=`, `?transport_line_id=`, `?limit=` (30, máx. 100). |
+
+**Multipart al editar:** PHP no procesa archivos en PUT/PATCH; se envía `POST` con `_method=PUT`
+(o `PATCH`).
+
+**Agregar/quitar productos de una orden** (detalle en el frontend): `POST /orders/{id}` con
+`_method=PATCH` y la lista completa en `items`. Las partidas con `id` se actualizan con lo que llega
+(el frontend las reenvía tal cual; sin `notes` quedan en null; el archivo de arte se conserva si no
+llega otro), las nuevas se crean y las que faltan se eliminan con su archivo. Las partidas guardadas
+conservan su forma de cobro (ver Reglas de negocio); se recalculan total y cuota y se regenera el PDF. Mínimo una
+partida; el total no puede quedar por debajo de lo pagado. Pruebas: `OrderItemsEditTest`.
+En multipart `null` viaja como cadena vacía y los booleanos como `1`/`0`.
+
+**CORS:** `config/cors.php` expone `Content-Disposition` para que el frontend lea el nombre del PDF.
+
+## Archivos privados
+
+Todo lo subido vive en el disco de `PRIVATE_FILES_DISK`, vía `App\Support\PrivateFiles`
+(`disk()`, `diskName()`, `url($path)` → URL firmada de `PRIVATE_FILES_URL_TTL` minutos o `null`).
+
+| Archivo | Carpeta | En el JSON |
+|---|---|---|
+| Foto de producto (jpg/png/webp, 5 MB) | `products/` | `photo_url`; `photo` oculto. `remove_photo=1` la quita. |
+| Arte de partida (jpg, png, webp, svg, pdf, ai, eps, cdr; 20 MB) | `artworks/` | `artwork_url`; `artwork_file_path` oculto. |
+| PDF de la cotización | `invoices/` | No se expone; se descarga por `/orders/{id}/invoice`. |
+
+- En local el disco usa `'serve' => true` (no hace falta `storage:link`); en R2 son URLs prefirmadas.
+- Si una petición falla se borran los archivos subidos; los reemplazados se borran solo al confirmar
+  la transacción (`OrdersController::transaction()`).
+
+## PDF de cotizaciones
+
+- `App\Services\InvoiceGenerator`:
+  - `generate($order)`: genera el PDF (carta, DejaVu Sans con subconjunto) y lo guarda como
+    `invoices/COT_{id}_{NOMBRE}_{APELLIDO}.pdf` (`fileName()`: mayúsculas, sin acentos, espacios ni
+    símbolos). Si el nombre cambió, borra el archivo anterior.
+  - `refresh($order)`: igual pero envuelto en `rescue()`. **Un error en la plantilla no se ve**: el
+    PDF simplemente deja de regenerarse. Si el PDF "no se actualiza", revisa el log o llama a
+    `generate()` / `html()` en una prueba.
+  - `html($order)`: HTML del PDF, para probar su contenido.
+- Se regenera al crear/editar la cotización y al crear/editar/borrar un pago.
+- La descarga usa `Invoice::downloadName()` (= nombre del archivo guardado) y regenera el PDF si no
+  existe o si su nombre no coincide con `fileName()` (archivos viejos `cotizacion-{id}.pdf`).
+- Vistas: `resources/views/pdf/invoice.blade.php` (encabezado con logo `public/img/logo.png`
+  incrustado en base64, nombre, contacto, folio, estatus y fecha; cliente; entrega; partidas;
+  totales; pagos) y `resources/views/pdf/partials/bank-details.blade.php` (pie con datos bancarios).
+- dompdf no entiende `oklch`: colores en hex (`BUSINESS_BRAND_COLOR`).
+
+## Variables de entorno propias
+
+| Variable | Para qué |
+|---|---|
+| `PRIVATE_FILES_DISK` | `local` (desarrollo) o `r2` (producción). |
+| `PRIVATE_FILES_URL_TTL` | Minutos de las URLs firmadas (60). |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` | Bucket privado de R2. |
+| `BUSINESS_NAME`, `BUSINESS_PHONE`, `BUSINESS_EMAIL` | Encabezado del PDF. |
+| `BUSINESS_BRAND_COLOR` | Color de acento del PDF en hex (`#FF0000`, placeholder). |
+| `BANK_NAME`, `BANK_ACCOUNT_HOLDER`, `BANK_CLABE`, `BANK_ACCOUNT_NUMBER`, `BANK_CARD_NUMBER` | Pie del PDF; los vacíos no se muestran. |
+
+Config: `config/filesystems.php` (`private_disk`, `private_url_ttl`, disco `r2`), `config/business.php`.
+
+## Comandos de Artisan propios
+
+- `app:sync-stations`: descarga sistemas, líneas y estaciones de la API de movilidad de CDMX
+  (ArcGIS, `StationSyncService`); pagina de 1000 en 1000, 3 reintentos, idempotente. Capas: Metro 0
+  (colores fijos en el servicio), Metrobús 2, RTP 4 (sin `linea`: no guarda estaciones), Trolebús 6,
+  Tren Ligero 8, Cablebús 10 (la capa 1 es "Metro Líneas"). Transbordos: una fila por línea.
+- `artworks:move-to-private [--from=public] [--dry-run]`: mueve archivos de arte del disco público al
+  privado; idempotente.
+
+## Estructura y convenciones
+
+```
+app/Console/Commands/   SyncStations, MoveArtworksToPrivate
+app/Http/Controllers/   Customers, Products, ProductCategories, Units, Orders, Payments,
+                        OrderStatuses, Stations, Auth
+app/Http/Requests/      Store/UpdateCustomer, ProductRequest, ProductCategoryRequest, UnitRequest,
+                        Store/UpdateOrder, PaymentRequest
+app/Services/           InvoiceGenerator, Mobility/StationSyncService
+app/Support/            PrivateFiles
+config/business.php     Datos del negocio y bancarios para el PDF
+resources/views/pdf/    Plantillas del PDF
+```
+
+- FormRequests: los `Update*` extienden a los `Store*`; PUT exige todo y PATCH valida solo lo que
+  llega (`sometimes`). Validaciones entre campos en `after()`. Mensajes y atributos en español.
+- Pruebas en `tests/Feature/**` (Pest). Helper `fakePrivateDisk()` en `tests/Pest.php`: simula el
+  disco privado y firma URLs como `https://signed.test/{ruta}?expires={timestamp}`. Cada cotización
+  creada en pruebas genera su PDF (la suite tarda ≈20 s).
+
+## Historia relevante
+
+- **1 dic 2026:** se perdió todo el backend por un mal manejo de git (sin commits) y se reconstruyó
+  desde las sesiones guardadas; se verificó contra `neongonz_pos` (esquema idéntico, 23 migraciones
+  corridas). Pint había reformateado archivos ajenos (`AuthController`, `SyncStations`,
+  `StationSyncService`, `GetUserRequest`, factories, `ExampleTest`); solo cambios de formato.
+- Migraciones de diciembre: `2026_12_02_000000` (estaciones → `transport_line_id`), `_000001`
+  (borra líneas falsas de Cablebús), `_000002` (cuota de entrega), `_000003` (email opcional, phone
+  obligatorio).
+
+## Pendientes y problemas conocidos
+
+- `DeleteFakeCablebusLinesTest` › "no hace nada si no existe Cablebús" falla (espera una fila en
+  `transport_lines` y la tabla está vacía).
+- Llenar `BANK_*` en `.env` (mientras, el PDF dice "Datos bancarios pendientes de configurar").
+- `BUSINESS_BRAND_COLOR` y el `--brand` del frontend son placeholder.
+- Producción: `PRIVATE_FILES_DISK=r2` + `R2_*`; correr `migrate`, `app:sync-stations` y, si aplica,
+  `artworks:move-to-private`.
+- RTP y transporte concesionado sin estaciones (sus capas usan `ruta`, no `linea`).
+- `GET /stations` distingue acentos ("zocalo" no encuentra "Zócalo"); las búsquedas de clientes y
+  cotizaciones usan `like`, que en PostgreSQL distingue mayúsculas.
+- `composer audit`: 38 avisos en 10 paquetes, sin revisar.
+- Las pruebas tardan por la generación del PDF; se podría desactivar fuera de `InvoicesTest`.
+- La cuota de entrega son constantes en `Order` repetidas en el frontend; se podrían mover a config
+  y exponer por API.
+
 <laravel-boost-guidelines>
 === foundation rules ===
 

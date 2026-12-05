@@ -2,8 +2,11 @@
 
 namespace App\Http\Requests;
 
+use App\Models\OrderItem;
+use App\Models\OrderStatus;
 use App\Models\Product;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -48,6 +51,26 @@ class UpdateOrderRequest extends StoreOrderRequest
         ];
     }
 
+    /** @var Collection<int, OrderItem>|null */
+    private ?Collection $existingItems = null;
+
+    /**
+     * Una partida guardada que conserva su producto se cobra como se guardó
+     * (OrderItem::chargedByArea), aunque el producto haya cambiado de "por
+     * medidas" o no. Las nuevas o con otro producto, según el producto.
+     */
+    protected function itemByArea(array $item): bool
+    {
+        $this->existingItems ??= $this->route('order')->items()->get()->keyBy('id');
+        $existing = $this->existingItems->get($item['id'] ?? null);
+
+        if ($existing && $existing->product_id == ($item['product_id'] ?? null)) {
+            return $existing->chargedByArea();
+        }
+
+        return parent::itemByArea($item);
+    }
+
     /** Para recalcular la cuota cuando solo cambia la entrega. */
     protected function currentItemsTotal(): ?BigDecimal
     {
@@ -62,13 +85,47 @@ class UpdateOrderRequest extends StoreOrderRequest
             : $this->route('order')->deliveries()->exists();
     }
 
+    /** Total que quedará si la petición cambia partidas o entrega (validateAmounts). */
+    private ?BigDecimal $newTotal = null;
+
+    private ?BigDecimal $paid = null;
+
+    /** Lo que el cliente ya pagó. */
+    private function paid(): BigDecimal
+    {
+        return $this->paid ??= BigDecimal::of((string) $this->route('order')->payments()->sum('amount'));
+    }
+
+    /**
+     * Una orden liquidada (pagado >= total) no puede quedar en "Pendiente de
+     * pago". Solo se revisa si la petición manda `order_status_id`; el total
+     * es el nuevo si también cambian partidas o entrega.
+     */
+    protected function validateStatusWhenPaid(Validator $validator): void
+    {
+        if ((int) $this->input('order_status_id') !== OrderStatus::PENDING_PAYMENT
+            || $validator->errors()->hasAny(['order_status_id', 'items', 'items.*', 'total'])) {
+            return;
+        }
+
+        $total = $this->newTotal ?? BigDecimal::of((string) $this->route('order')->total);
+
+        if ($total->isPositive() && $this->paid()->isGreaterThanOrEqualTo($total)) {
+            $validator->errors()->add(
+                'order_status_id',
+                'La orden ya está pagada: no puede quedar como Pendiente de pago.'
+            );
+        }
+    }
+
     /**
      * Al editar no se recibe anticipo; en su lugar, el nuevo total (con la
      * cuota de entrega) no puede quedar por debajo de lo que el cliente ya pagó.
      */
     protected function validatePaymentsAgainstTotal(Validator $validator, BigDecimal $total): void
     {
-        $paid = BigDecimal::of((string) $this->route('order')->payments()->sum('amount'));
+        $this->newTotal = $total;
+        $paid = $this->paid();
 
         if ($total->isLessThan($paid)) {
             $validator->errors()->add(
@@ -84,6 +141,9 @@ class UpdateOrderRequest extends StoreOrderRequest
         return [
             // Subtotales y total dentro del máximo (StoreOrderRequest)
             ...parent::after(),
+
+            // Pagada: no puede regresar a "Pendiente de pago"
+            fn (Validator $validator) => $this->validateStatusWhenPaid($validator),
 
             // Producto desactivado: solo se permite si la partida ya lo tenía
             function (Validator $validator) {

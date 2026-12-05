@@ -32,6 +32,8 @@ class ProductRequest extends FormRequest
             'price' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'cost' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'is_active' => ['sometimes', 'boolean'],
+            // true: en las órdenes pide ancho y alto y se cobra por m²
+            'requires_dimensions' => ['sometimes', 'boolean'],
             // Foto opcional (multipart). `image` excluye SVG, que puede llevar scripts.
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:'.self::PHOTO_MAX_KB],
             // true para quitar la foto actual sin subir otra (si viene `photo`, se reemplaza)
@@ -52,6 +54,7 @@ class ProductRequest extends FormRequest
             'price' => 'precio',
             'cost' => 'costo',
             'is_active' => 'activo',
+            'requires_dimensions' => 'se cotiza por medidas',
             'photo' => 'foto',
             'remove_photo' => 'quitar foto',
         ];

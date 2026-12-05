@@ -126,8 +126,8 @@
         <table class="items">
             <thead>
                 <tr>
-                    <th>Producto</th>
                     <th class="right">Cant.</th>
+                    <th>Producto</th>
                     <th class="nowrap">Medidas</th>
                     <th class="right">Precio</th>
                     <th class="right">Importe</th>
@@ -183,7 +183,7 @@
             </table>
         @endif
 
-        <p class="muted" style="margin-top: 16pt; font-size: 8pt;">Precios en pesos mexicanos (MXN).</p>
+        <p class="muted" style="margin-top: 16pt; font-size: 8pt;">Precios en pesos mexicanos (MXN), no incluyen IVA.</p>
     </main>
 </body>
 </html>

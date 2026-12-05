@@ -16,9 +16,10 @@ function validOrderPayload(array $overrides = []): array
     return array_merge([
         'customer_id' => Customer::factory()->create()->id,
         'order_date' => '2026-12-01',
-        'order_status_id' => OrderStatus::factory()->create()->id,
+        'order_status_id' => orderStatusId(),
         'items' => [[
-            'product_id' => Product::factory()->create(['price' => 1500, 'cost' => 800])->id,
+            // Se cotiza por medidas: 60×40 cm
+            'product_id' => Product::factory()->withDimensions()->create(['price' => 1500, 'cost' => 800])->id,
             'quantity' => 2,
             'width' => 60,
             'height' => 40,
@@ -131,6 +132,17 @@ describe('con sesión', function () {
             $this->getJson('/api/orders?search=nadie')->assertJsonPath('total', 0);
         });
 
+        it('busca el teléfono del cliente por dígitos, sin importar el formato', function () {
+            $rosa = Customer::factory()->create(['first_name' => 'Rosa', 'phone' => '55 7777-8888']);
+            Order::factory()->for($rosa)->create();
+            Order::factory()->for(Customer::factory()->create(['phone' => '5511112222']))->create();
+
+            $this->getJson('/api/orders?search='.urlencode('557777888'))->assertJsonPath('total', 1)
+                ->assertJsonPath('data.0.customer.first_name', 'Rosa');
+            $this->getJson('/api/orders?search='.urlencode('(55) 7777'))->assertJsonPath('total', 1);
+            $this->getJson('/api/orders?search='.urlencode('rosa 5577'))->assertJsonPath('total', 1);
+        });
+
         it('valida los filtros', function () {
             $this->getJson('/api/orders?from=ayer&per_page=500&payment_status=debe')
                 ->assertUnprocessable()
@@ -167,8 +179,8 @@ describe('con sesión', function () {
             $this->assertDatabaseHas('orders', ['id' => $response->json('id'), 'total' => 869.99]);
         });
 
-        it('cobra por m² solo cuando hay ancho y alto', function (array $item, string $subtotal) {
-            $product = Product::factory()->create();
+        it('cobra por m² solo si el producto se cotiza por medidas', function (bool $byArea, array $item, string $subtotal) {
+            $product = Product::factory()->create(['requires_dimensions' => $byArea]);
 
             $this->postJson('/api/orders', validOrderPayload([
                 'items' => [itemPayload($product, $item)],
@@ -176,17 +188,16 @@ describe('con sesión', function () {
                 ->assertCreated()
                 ->assertJsonPath('items.0.subtotal', $subtotal);
         })->with([
-            '250×120 cm, 3 piezas' => [['width' => 250, 'height' => 120, 'quantity' => 3, 'unit_price' => 1234.56], '11111.04'],
-            'redondea a centavos' => [['width' => 33.33, 'height' => 33.33, 'quantity' => 1, 'unit_price' => 100], '11.11'],
-            'sin medidas' => [['width' => 0, 'height' => 0, 'quantity' => 3, 'unit_price' => 100], '300.00'],
-            'solo ancho' => [['width' => 50, 'height' => 0, 'quantity' => 3, 'unit_price' => 100], '300.00'],
-            'solo alto' => [['width' => 0, 'height' => 50, 'quantity' => 3, 'unit_price' => 100], '300.00'],
+            'por medidas, 250×120 cm, 3 piezas' => [true, ['width' => 250, 'height' => 120, 'quantity' => 3, 'unit_price' => 1234.56], '11111.04'],
+            'por medidas, redondea a centavos' => [true, ['width' => 33.33, 'height' => 33.33, 'quantity' => 1, 'unit_price' => 100], '11.11'],
+            'por pieza, sin medidas' => [false, ['width' => 0, 'height' => 0, 'quantity' => 3, 'unit_price' => 100], '300.00'],
+            'por pieza, ignora las medidas' => [false, ['width' => 50, 'height' => 50, 'quantity' => 3, 'unit_price' => 100], '300.00'],
         ]);
 
         it('rechaza una partida cuyo subtotal no cabe en decimal(10,2)', function () {
             // Cada campo está dentro de su máximo, pero 100 m × 100 m × 10 × $99,999 no cabe
             $this->postJson('/api/orders', validOrderPayload([
-                'items' => [itemPayload(Product::factory()->create(), [
+                'items' => [itemPayload(Product::factory()->withDimensions()->create(), [
                     'width' => 10000, 'height' => 10000, 'quantity' => 10, 'unit_price' => 99999,
                 ])],
             ]))
@@ -223,6 +234,7 @@ describe('con sesión', function () {
         it('registra un anticipo opcional con la fecha de la cotización', function () {
             // total: 0.6 × 0.4 × 2 × 1500 = 720
             $response = $this->postJson('/api/orders', validOrderPayload([
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => 300, 'method' => 'efectivo', 'reference' => 'Recibo 1'],
             ]))
                 ->assertCreated()
@@ -247,12 +259,14 @@ describe('con sesión', function () {
 
         it('permite un anticipo igual al total', function () {
             $this->postJson('/api/orders', validOrderPayload([
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => 720, 'method' => 'transferencia'],
             ]))->assertCreated();
         });
 
         it('no permite un anticipo mayor al total', function () {
             $this->postJson('/api/orders', validOrderPayload([
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => 720.01, 'method' => 'efectivo'],
             ]))
                 ->assertUnprocessable()
@@ -264,18 +278,19 @@ describe('con sesión', function () {
 
         it('valida los campos del anticipo', function () {
             $this->postJson('/api/orders', validOrderPayload([
+                'order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN),
                 'payment' => ['amount' => -5, 'method' => 'trueque', 'payment_date' => 'mañana'],
             ]))
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['payment.amount', 'payment.method', 'payment.payment_date']);
 
-            $this->postJson('/api/orders', validOrderPayload(['payment' => ['reference' => 'x']]))
+            $this->postJson('/api/orders', validOrderPayload(['order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN), 'payment' => ['reference' => 'x']]))
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['payment.amount', 'payment.method']);
         });
 
         it('acepta el anticipo en multipart junto con archivos', function () {
-            $payload = validOrderPayload(['payment' => ['amount' => '100.50', 'method' => 'tarjeta_debito']]);
+            $payload = validOrderPayload(['order_status_id' => orderStatusId(OrderStatus::CONFIRMING_DESIGN), 'payment' => ['amount' => '100.50', 'method' => 'tarjeta_debito']]);
             $payload['items'][0]['artwork_file'] = UploadedFile::fake()->image('arte.png');
 
             $this->post('/api/orders', $payload, ['Accept' => 'application/json'])
@@ -357,8 +372,7 @@ describe('con sesión', function () {
             ]))
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors([
-                    'items.0.product_id', 'items.0.quantity', 'items.0.width',
-                    'items.0.height', 'items.0.unit_price',
+                    'items.0.product_id', 'items.0.quantity', 'items.0.width', 'items.0.unit_price',
                 ]);
         });
 
@@ -474,7 +488,7 @@ describe('con sesión', function () {
 
         it('también valida el subtotal máximo al editar', function () {
             $order = Order::factory()->create();
-            $item = OrderItem::factory()->for($order)->create();
+            $item = OrderItem::factory()->withDimensions()->for($order)->create();
 
             $this->putJson("/api/orders/{$order->id}", validOrderPayload([
                 'items' => [itemPayload($item, [
@@ -496,7 +510,9 @@ describe('con sesión', function () {
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['total']);
 
+            // Queda pagada: no puede seguir en "Pendiente de pago"
             $this->putJson("/api/orders/{$order->id}", validOrderPayload([
+                'order_status_id' => orderStatusId(OrderStatus::FINISHED),
                 'items' => [itemPayload($item, ['quantity' => 1, 'unit_price' => 500])],
             ]))
                 ->assertOk()

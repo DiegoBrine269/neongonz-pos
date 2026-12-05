@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\OrderStatus;
 use App\Support\PrivateFiles;
+use Database\Seeders\OrderStatusSeeder;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -60,4 +62,15 @@ function fakePrivateDisk(): FilesystemAdapter
     );
 
     return $disk;
+}
+
+/**
+ * Siembra el catálogo de estados (IDs fijos de OrderStatus) y regresa `$id`.
+ * Útil al crear órdenes por la API, donde el estado depende del anticipo.
+ */
+function orderStatusId(int $id = OrderStatus::PENDING_PAYMENT): int
+{
+    (new OrderStatusSeeder)->run();
+
+    return $id;
 }

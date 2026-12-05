@@ -13,21 +13,15 @@ class CustomersController extends Controller
 {
     /**
      * Lista de clientes ordenada por nombre.
-     * Acepta ?search= para filtrar por nombre, apellido, correo o teléfono.
+     * Acepta ?search= para filtrar por nombre, apellido, correo o teléfono
+     * (ver Customer::scopeMatching).
      */
     public function index(Request $request): JsonResponse
     {
         $search = trim((string) $request->query('search', ''));
 
         $customers = Customer::query()
-            ->when($search !== '', function ($query) use ($search) {
-                $like = "%{$search}%";
-                $query->where(fn ($q) => $q
-                    ->where('first_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('email', 'like', $like)
-                    ->orWhere('phone', 'like', $like));
-            })
+            ->when($search !== '', fn ($query) => $query->matching($search))
             ->orderBy('first_name')
             ->orderBy('last_name')
             ->get();

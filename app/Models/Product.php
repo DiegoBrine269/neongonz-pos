@@ -20,12 +20,18 @@ class Product extends Model
     protected $fillable = [
         'product_category_id',
         'unit_id',
+        'requires_dimensions',
         'name',
         'sku',
         'description',
         'price',
         'cost',
         'is_active',
+    ];
+
+    // Igual que el default de la columna, para que la respuesta al crear lo incluya
+    protected $attributes = [
+        'requires_dimensions' => false,
     ];
 
     // El bucket es privado: no se expone la ruta, solo una URL firmada temporal.
@@ -45,6 +51,7 @@ class Product extends Model
             'price' => 'decimal:2',
             'cost' => 'decimal:2',
             'is_active' => 'boolean',
+            'requires_dimensions' => 'boolean',
         ];
     }
 

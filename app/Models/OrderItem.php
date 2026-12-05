@@ -55,17 +55,18 @@ class OrderItem extends Model
 
     /**
      * Subtotal de una partida, redondeado a centavos (mitad hacia arriba).
-     * Recibe un arreglo con quantity, unit_price, width y height:
+     * Recibe un arreglo con quantity, unit_price, width y height, y si el
+     * producto se cotiza por medidas (Product::requires_dimensions):
      *
-     * - Con dimensiones (ancho y alto mayores a 0, en cm):
+     * - Por medidas, con ancho y alto mayores a 0 (en cm):
      *     (ancho / 100) × (alto / 100) × cantidad × precio   → se cobra por m²
-     * - Sin dimensiones:
+     * - Si no (el ancho y el alto se ignoran):
      *     cantidad × precio
      *
      * Se usa BigDecimal porque en flotante 1.5 × 99.99 = 149.98499… y round()
      * daría 149.98 en lugar de 149.99. Debe coincidir con itemSubtotal() del frontend.
      */
-    public static function calculateSubtotal(array $item): BigDecimal
+    public static function calculateSubtotal(array $item, bool $byArea): BigDecimal
     {
         $number = fn (string $key) => BigDecimal::of((string) ($item[$key] ?? 0));
 
@@ -73,12 +74,22 @@ class OrderItem extends Model
 
         $width = $number('width');
         $height = $number('height');
-        if ($width->isPositive() && $height->isPositive()) {
+        if ($byArea && $width->isPositive() && $height->isPositive()) {
             $squareMeters = $width->multipliedBy($height)->dividedByExact(10000); // cm² → m²
             $amount = $amount->multipliedBy($squareMeters);
         }
 
         return $amount->toScale(2, RoundingMode::HalfUp);
+    }
+
+    /**
+     * true si la partida guardada se cobró por m² (tiene ancho y alto). Al
+     * editar, una partida que conserva su producto mantiene esta forma de
+     * cobro aunque el producto haya cambiado de "por medidas" o no.
+     */
+    public function chargedByArea(): bool
+    {
+        return (float) $this->width > 0 && (float) $this->height > 0;
     }
 
     public function order(): BelongsTo

@@ -5,7 +5,10 @@ namespace App\Http\Requests;
 use App\Models\Delivery;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderStatus;
+use App\Models\Product;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -49,8 +52,12 @@ class StoreOrderRequest extends FormRequest
 
     public function rules(): array
     {
+        $orderRules = $this->orderRules('required');
+        // Al crear, el estado depende de si hay anticipo (OrderStatus::allowedOnCreate)
+        $orderRules['order_status_id'][] = Rule::in(OrderStatus::allowedOnCreate($this->hasDeposit()));
+
         return [
-            ...$this->orderRules('required'),
+            ...$orderRules,
             'items' => ['required', 'array', 'min:1'],
             ...$this->itemRules(),
             // Anticipo opcional: si viene `payment`, sus campos son obligatorios
@@ -60,12 +67,61 @@ class StoreOrderRequest extends FormRequest
         ];
     }
 
+    /** true si la petición trae anticipo (`payment` con datos). */
+    protected function hasDeposit(): bool
+    {
+        return ! empty($this->input('payment'));
+    }
+
     public function after(): array
     {
         return [
+            fn (Validator $validator) => $this->validateDimensions($validator),
             fn (Validator $validator) => $this->validateAmounts($validator),
             fn (Validator $validator) => $this->validateDeliveryDate($validator),
         ];
+    }
+
+    /** @var Collection<int, Product>|null */
+    private ?Collection $itemProducts = null;
+
+    /** Productos de las partidas recibidas, por ID (se consultan una vez). */
+    protected function itemProducts(): Collection
+    {
+        $ids = array_filter(array_column((array) $this->input('items'), 'product_id'), 'is_numeric');
+
+        return $this->itemProducts ??= Product::whereIn('id', $ids)->get()->keyBy('id');
+    }
+
+    /** true si la partida se cobra por m² (su producto se cotiza por medidas). */
+    protected function itemByArea(array $item): bool
+    {
+        return (bool) $this->itemProducts()->get($item['product_id'] ?? null)?->requires_dimensions;
+    }
+
+    /**
+     * Si el producto se cotiza por medidas, ancho y alto son obligatorios y
+     * mayores a 0. Si no, se ignoran (se guardan en 0).
+     */
+    protected function validateDimensions(Validator $validator): void
+    {
+        $items = $this->input('items');
+        if (! is_array($items)) {
+            return;
+        }
+
+        foreach ($items as $i => $item) {
+            if (! is_array($item) || $validator->errors()->has("items.$i.product_id") || ! $this->itemByArea($item)) {
+                continue;
+            }
+
+            foreach (['width' => 'ancho', 'height' => 'alto'] as $field => $label) {
+                $key = "items.$i.$field";
+                if (! $validator->errors()->has($key) && ! ((float) ($item[$field] ?? 0) > 0)) {
+                    $validator->errors()->add($key, "Escribe el $label: este producto se cotiza por medidas.");
+                }
+            }
+        }
     }
 
     /**
@@ -135,14 +191,14 @@ class StoreOrderRequest extends FormRequest
         $totalIsReliable = true; // false si falta calcular alguna partida o una ya se pasó
 
         foreach ($items as $i => $item) {
-            $fields = array_map(fn ($f) => "items.$i.$f", ['quantity', 'unit_price', 'width', 'height']);
+            $fields = array_map(fn ($f) => "items.$i.$f", ['product_id', 'quantity', 'unit_price', 'width', 'height']);
             if (! is_array($item) || $validator->errors()->hasAny($fields)) {
                 $totalIsReliable = false; // ya hay un error en esos campos
 
                 continue;
             }
 
-            $subtotal = OrderItem::calculateSubtotal($item);
+            $subtotal = OrderItem::calculateSubtotal($item, $this->itemByArea($item));
             $total = $total->plus($subtotal);
 
             if ($subtotal->isGreaterThan($max)) {
@@ -218,8 +274,9 @@ class StoreOrderRequest extends FormRequest
                 Rule::exists('products', 'id')->where('is_active', true),
             ],
             'items.*.quantity' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:'.self::MAX_MONEY],
-            'items.*.width' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:'.self::MAX_MONEY],
-            'items.*.height' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:'.self::MAX_MONEY],
+            // Solo obligatorios si el producto se cotiza por medidas (validateDimensions)
+            'items.*.width' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:'.self::MAX_MONEY],
+            'items.*.height' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:'.self::MAX_MONEY],
             'items.*.unit_price' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:'.self::MAX_MONEY],
             'items.*.notes' => ['nullable', 'string', 'max:255'],
             'items.*.artwork_file' => [
@@ -257,6 +314,9 @@ class StoreOrderRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'order_status_id.in' => $this->hasDeposit()
+                ? 'Con anticipo, el estado debe ser Por confirmar diseño, En proceso, Lista para entrega o Finalizada.'
+                : 'Sin anticipo, la orden se crea como Pendiente de pago.',
             'payment.method.in' => 'El método de pago no es válido.',
             'delivery.station_id.required_with' => 'Elige la estación de entrega.',
             'delivery.delivery_datetime.required_with' => 'Elige la fecha y hora de entrega.',

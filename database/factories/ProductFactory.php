@@ -25,7 +25,14 @@ class ProductFactory extends Factory
             'price' => round($cost * 1.4, 2),
             'cost' => $cost,
             'is_active' => true,
+            'requires_dimensions' => false,
         ];
+    }
+
+    /** Se cotiza por medidas (ancho × alto, por m²). */
+    public function withDimensions(): static
+    {
+        return $this->state(fn () => ['requires_dimensions' => true]);
     }
 
     public function inactive(): static

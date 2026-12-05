@@ -49,6 +49,28 @@ describe('con sesión', function () {
             $this->getJson('/api/customers?search=9999')->assertOk()->assertJsonCount(1)
                 ->assertJsonPath('0.first_name', 'Luis');
         });
+
+        it('busca el teléfono por dígitos, sin importar espacios o guiones', function () {
+            Customer::factory()->create(['first_name' => 'Rosa', 'phone' => '55 7777-8888']);
+            Customer::factory()->create(['first_name' => 'Luis', 'phone' => '5533334444']);
+
+            // Guardado con separadores, buscado sin ellos, y al revés
+            $this->getJson('/api/customers?search=557777')->assertJsonCount(1)
+                ->assertJsonPath('0.first_name', 'Rosa');
+            $this->getJson('/api/customers?search='.urlencode('(55) 3333-44'))->assertJsonCount(1)
+                ->assertJsonPath('0.first_name', 'Luis');
+            $this->getJson('/api/customers?search=5599')->assertJsonCount(0);
+        });
+
+        it('combina nombre y teléfono en cualquier orden', function () {
+            Customer::factory()->create(['first_name' => 'Ana', 'last_name' => 'López', 'phone' => '5511112222']);
+            Customer::factory()->create(['first_name' => 'Ana', 'last_name' => 'Ruiz', 'phone' => '5533334444']);
+
+            $this->getJson('/api/customers?search='.urlencode('lópez ana'))->assertJsonCount(1)
+                ->assertJsonPath('0.last_name', 'López');
+            $this->getJson('/api/customers?search='.urlencode('ana 5533'))->assertJsonCount(1)
+                ->assertJsonPath('0.last_name', 'Ruiz');
+        });
     });
 
     describe('POST /api/customers', function () {

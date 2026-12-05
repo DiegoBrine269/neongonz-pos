@@ -29,6 +29,7 @@
                     @endforeach
                 </table>
             @endif
+            <p>En caso de requerir factura, favor de indicarlo antes de realizar el pago.
         </td>
         {{-- <td style="vertical-align: top; color: #6b7280;">
             Usa el folio <strong style="color: #1f2937;">#{{ $order->id }}</strong> como concepto o referencia de la transferencia.

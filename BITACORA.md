@@ -90,10 +90,10 @@ Configuración relacionada: `config/filesystems.php` (`private_disk`, `private_u
 |---|---|---|
 | `customers` | first_name, last_name, email?, phone | `phone` obligatorio; `email` opcional y único entre los que lo tienen. |
 | `orders` | customer_id, order_date, order_status_id, total, delivery_fee | "Cotización". `total` = productos + `delivery_fee`. |
-| `order_statuses` | name, description? | Sembrados: Pendiente de pago, Por confirmar diseño, En proceso, Finalizada. |
-| `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm. |
+| `order_statuses` | name, description? | IDs fijos: 1 Pendiente de pago, 2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega, 5 Finalizada, 6 Cancelada. |
+| `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm; 0 si el producto no se cotiza por medidas. |
 | `payments` | order_id, amount, payment_date, method, reference?, notes? | Métodos en `Payment::METHODS`. |
-| `products` | product_category_id, unit_id, name, sku?, description?, photo?, price?, cost?, is_active | `photo` es una ruta en el disco privado. |
+| `products` | product_category_id, unit_id, requires_dimensions, name, sku?, description?, photo?, price?, cost?, is_active | `photo` es una ruta en el disco privado. `requires_dimensions`: se cotiza por medidas. |
 | `product_categories` | name, description?, is_active | |
 | `units` | name, symbol | |
 | `deliveries` | order_id, station_id, delivery_datetime | Sin timestamps. La API maneja una por cotización. |
@@ -127,8 +127,9 @@ En el modelo `Order`, `delivery()` e `invoice()` son `HasOne` (la primera entreg
 
 ### Subtotal de una partida (`OrderItem::calculateSubtotal`)
 
-- Con ancho **y** alto mayores a 0 (en cm): `(ancho/100) × (alto/100) × cantidad × precio` → se cobra por m².
-- Si falta alguna medida: `cantidad × precio`.
+- Si el producto se cotiza por medidas (`requires_dimensions`): ancho y alto obligatorios y mayores
+  a 0 (en cm); `(ancho/100) × (alto/100) × cantidad × precio` → se cobra por m².
+- Si no: no se piden (se guardan en 0) y se cobra `cantidad × precio`.
 - El subtotal, el total y el `unit_cost` los calcula el servidor; nunca se reciben del cliente.
 - Al editar, una partida conserva su `unit_cost` si no cambia de producto.
 - Se valida que cada subtotal y el total quepan en `decimal(10,2)`. Si una partida se pasa, ese
@@ -335,6 +336,21 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
 14. **PDF de cotizaciones** con dompdf en el disco privado y descarga por API.
 15. **Clientes:** `email` opcional y `phone` obligatorio (migración `2026_12_02_000003`); la búsqueda
     de cotizaciones también encuentra por teléfono.
+16. **Estado al crear según el anticipo:** sin anticipo la orden nace "Pendiente de pago" (1); con
+    anticipo solo puede ser 2, 3, 4 o 5. Catálogo de 6 estados con IDs fijos en `OrderStatusSeeder`.
+17. **Productos por medidas:** `products.requires_dimensions` (migración `2026_12_04_000000`). Solo
+    esos productos piden ancho y alto en la orden y se cobran por m²; los demás, cantidad × precio.
+18. **Agregar/quitar productos desde el detalle de la orden** (frontend): usa `PATCH /orders/{id}`
+    (multipart con `_method=PATCH`) con la lista completa de partidas; no hubo cambios en la API.
+19. **Partidas guardadas conservan su forma de cobro** al editar (por m² si tienen ancho y alto) aunque
+    su producto cambie de "por medidas"; `OrderItemFactory` ahora es por pieza (`withDimensions()`).
+20. **Estado al liquidar** (frontend): si un pago deja el saldo en 0, un modal pregunta el estado
+    (2 a 5) y lo guarda con `PATCH /orders/{id}`.
+21. **Una orden pagada no puede quedar en "Pendiente de pago"** al editar (422 en `order_status_id`).
+    El selector del detalle deshabilita esa opción cuando no hay saldo.
+22. **Búsqueda de clientes por nombre o teléfono** (`Customer::scopeMatching`, usado en `/customers` y
+    `/orders`): cada palabra en cualquier campo y el teléfono comparado solo por dígitos. El frontend
+    filtra igual con `matchesCustomer` (`lib/format.js`).
 
 Incidentes:
 

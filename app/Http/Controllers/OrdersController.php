@@ -55,21 +55,12 @@ class OrdersController extends Controller
             ->withSum('payments as paid', 'amount')
             ->when(($filters['payment_status'] ?? null) === 'pending', fn ($q) => $q->whereRaw("orders.total > $paidSql"))
             ->when(($filters['payment_status'] ?? null) === 'paid', fn ($q) => $q->whereRaw("orders.total <= $paidSql"))
-            // Folio (#12 o 12) o cliente: cada palabra debe estar en nombre, apellido, correo o teléfono
+            // Folio (#12 o 12) o cliente (Customer::scopeMatching: nombre, correo o teléfono)
             ->when($search !== '', function ($q) use ($search) {
                 $folio = ltrim($search, '#');
-                $words = preg_split('/\s+/', $search);
                 $q->where(fn ($q) => $q
                     ->when(ctype_digit($folio), fn ($q) => $q->orWhere('orders.id', (int) $folio))
-                    ->orWhereHas('customer', function ($c) use ($words) {
-                        foreach ($words as $word) {
-                            $c->where(fn ($c) => $c
-                                ->where('first_name', 'like', "%{$word}%")
-                                ->orWhere('last_name', 'like', "%{$word}%")
-                                ->orWhere('email', 'like', "%{$word}%")
-                                ->orWhere('phone', 'like', "%{$word}%"));
-                        }
-                    }));
+                    ->orWhereHas('customer', fn ($c) => $c->matching($search)));
             })
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
             ->when($filters['order_status_id'] ?? null, fn ($q, $v) => $q->where('order_status_id', $v))
@@ -205,15 +196,18 @@ class OrdersController extends Controller
     private function itemFields(array $item, Product $product, ?OrderItem $existing = null): array
     {
         $keepsProduct = $existing && $existing->product_id === $product->id;
+        // Una partida que conserva su producto se cobra como se guardó; si no,
+        // según el producto. Sin medidas, ancho y alto se guardan en 0.
+        $byArea = $keepsProduct ? $existing->chargedByArea() : $product->requires_dimensions;
 
         $fields = [
             'product_id' => $product->id,
             'quantity' => $item['quantity'],
-            'width' => $item['width'],
-            'height' => $item['height'],
+            'width' => $byArea ? $item['width'] : 0,
+            'height' => $byArea ? $item['height'] : 0,
             'unit_price' => $item['unit_price'],
             'unit_cost' => $keepsProduct ? $existing->unit_cost : ($product->cost ?? 0),
-            'subtotal' => (string) OrderItem::calculateSubtotal($item),
+            'subtotal' => (string) OrderItem::calculateSubtotal($item, $byArea),
             'notes' => $item['notes'] ?? null,
         ];
 
