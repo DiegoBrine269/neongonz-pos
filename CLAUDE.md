@@ -254,7 +254,11 @@ resources/views/pdf/    Plantillas del PDF
 - Llenar `BANK_*` en `.env` (mientras, el PDF dice "Datos bancarios pendientes de configurar").
 - `BUSINESS_BRAND_COLOR` y el `--brand` del frontend son placeholder.
 - Producción: `PRIVATE_FILES_DISK=r2` + `R2_*`; correr `migrate`, `app:sync-stations` y, si aplica,
-  `artworks:move-to-private`.
+  `artworks:move-to-private`. El entrypoint corre `config:cache` al arrancar: tras cambiar variables
+  hay que reiniciar o volver a desplegar. Se comprueba con `config('filesystems.private_disk')` en tinker
+  (`Storage::disk('r2')` funciona aunque la app siga usando `local`). `docker/nginx.conf` limita el
+  cuerpo a 15M (`client_max_body_size`, igual que `post_max_size`). El disco `r2` desactiva
+  `Expect: 100-Continue` (`http.expect=false`): con él, las subidas de 1 MB o más se colgaban.
 - RTP y transporte concesionado sin estaciones (sus capas usan `ruta`, no `linea`).
 - `GET /stations` distingue acentos ("zocalo" no encuentra "Zócalo"); las búsquedas de clientes y
   cotizaciones usan `like`, que en PostgreSQL distingue mayúsculas.

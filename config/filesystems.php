@@ -74,6 +74,14 @@ return [
             // https://<ACCOUNT_ID>.r2.cloudflarestorage.com
             'endpoint' => env('R2_ENDPOINT'),
             'use_path_style_endpoint' => true,
+            // Guzzle manda "Expect: 100-Continue" en cuerpos de 1 MB o más y espera
+            // la respuesta antes de enviar el archivo; con R2 la subida se quedaba
+            // colgada. Los timeouts hacen que un fallo termine en error, no en espera.
+            'http' => [
+                'expect' => false,
+                'connect_timeout' => 10,
+                'timeout' => 60,
+            ],
             'visibility' => 'private',
             'throw' => true,
             'report' => false,

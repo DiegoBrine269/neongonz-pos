@@ -351,6 +351,11 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
 22. **Búsqueda de clientes por nombre o teléfono** (`Customer::scopeMatching`, usado en `/customers` y
     `/orders`): cada palabra en cualquier campo y el teléfono comparado solo por dígitos. El frontend
     filtra igual con `matchesCustomer` (`lib/format.js`).
+23. **nginx `client_max_body_size 15M`** en `docker/nginx.conf`: el default de 1 MB rechazaba con 413
+    (sin CORS) las fotos y archivos de arte más grandes.
+24. **Subidas de más de 1 MB a R2 se congelaban:** Guzzle manda `Expect: 100-Continue` desde 1 MB y
+    la subida se quedaba esperando. El disco `r2` ahora usa `http.expect=false` y timeouts (10 s de
+    conexión, 60 s en total) para fallar con error en vez de colgarse.
 
 Incidentes:
 
