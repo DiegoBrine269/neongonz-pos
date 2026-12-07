@@ -7,12 +7,15 @@ use App\Models\ProductCategory;
 use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 
 /*
- * Regla: `products.requires_dimensions` indica si el producto se cotiza por
- * medidas (ancho × alto, por m²). Si sí, la orden exige ancho y alto mayores
- * a 0; si no, no se piden, se guardan en 0 y se cobra cantidad × precio.
+ * Regla: un producto se cotiza por medidas (ancho × alto, por m²) si su unidad
+ * es el metro cuadrado (símbolo "m²", Unit::SQUARE_METER_SYMBOL). No se captura:
+ * la API lo expone como `requires_dimensions`, calculado de la unidad. Si sí, la
+ * orden exige ancho y alto mayores a 0; si no, no se piden, se guardan en 0 y
+ * se cobra cantidad × precio.
  */
 
 beforeEach(function () {
@@ -30,43 +33,49 @@ function itemWithoutDimensions(Product $product, array $overrides = []): array
 }
 
 describe('productos', function () {
-    it('por defecto un producto no se cotiza por medidas', function () {
-        $this->postJson('/api/products', [
+    /** Crea un producto por la API con la unidad dada. */
+    function createProductWithUnit(Unit $unit, array $extra = [])
+    {
+        return test()->postJson('/api/products', [
             'product_category_id' => ProductCategory::factory()->create()->id,
-            'unit_id' => Unit::factory()->create()->id,
-            'name' => 'Taza',
-        ])
-            ->assertCreated()
-            ->assertJsonPath('requires_dimensions', false);
-    });
+            'unit_id' => $unit->id,
+            'name' => 'Producto',
+            ...$extra,
+        ]);
+    }
 
-    it('guarda y cambia si se cotiza por medidas', function () {
-        $response = $this->postJson('/api/products', [
-            'product_category_id' => ProductCategory::factory()->create()->id,
-            'unit_id' => Unit::factory()->create()->id,
-            'name' => 'Letrero neón',
-            'requires_dimensions' => true,
-        ])
+    it('un producto con unidad m² se cotiza por medidas', function () {
+        createProductWithUnit(Unit::factory()->squareMeter()->create())
             ->assertCreated()
             ->assertJsonPath('requires_dimensions', true);
-
-        $id = $response->json('id');
-        $this->patchJson("/api/products/{$id}", ['requires_dimensions' => false])
-            ->assertOk()
-            ->assertJsonPath('requires_dimensions', false);
-
-        $this->getJson('/api/products')->assertJsonPath('0.requires_dimensions', false);
     });
 
-    it('valida que sea booleano', function () {
-        $product = Product::factory()->create();
+    it('con cualquier otra unidad no se cotiza por medidas', function (string $name, string $symbol) {
+        createProductWithUnit(Unit::factory()->create(['name' => $name, 'symbol' => $symbol]))
+            ->assertCreated()
+            ->assertJsonPath('requires_dimensions', false);
+    })->with([
+        'pieza' => ['Pieza', 'pz'],
+        'metro lineal' => ['Metro lineal', 'm'],
+    ]);
 
-        $this->patchJson("/api/products/{$product->id}", ['requires_dimensions' => 'quizá'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['requires_dimensions']);
+    it('ya no se puede capturar: lo que mande el cliente se ignora', function () {
+        createProductWithUnit(Unit::factory()->create(['symbol' => 'pz']), ['requires_dimensions' => true])
+            ->assertCreated()
+            ->assertJsonPath('requires_dimensions', false);
+    });
+
+    it('cambia al cambiar la unidad del producto', function () {
+        $product = Product::factory()->create();
+        $m2 = Unit::factory()->squareMeter()->create();
+
+        $this->patchJson("/api/products/{$product->id}", ['unit_id' => $m2->id])
+            ->assertOk()
+            ->assertJsonPath('requires_dimensions', true);
+
+        $this->getJson('/api/products')->assertJsonPath('0.requires_dimensions', true);
     });
 });
-
 describe('órdenes', function () {
     it('un producto sin medidas no las pide y se cobra cantidad × precio', function () {
         $product = Product::factory()->create();
@@ -153,33 +162,18 @@ describe('órdenes', function () {
 });
 
 describe('migración', function () {
-    it('marca por medidas los productos que ya se cotizaron con ancho y alto', function () {
-        $migration = require database_path('migrations/2026_12_04_000000_add_requires_dimensions_to_products.php');
+    it('quita la columna y al revertir la llena según la unidad', function () {
+        $migration = require database_path('migrations/2026_12_07_000000_drop_requires_dimensions_from_products.php');
+        expect(Schema::hasColumn('products', 'requires_dimensions'))->toBeFalse();
+
+        $sign = Product::factory()->withDimensions()->create(['name' => 'Letrero']);
+        $mug = Product::factory()->create(['name' => 'Taza']);
+
         $migration->down();
-
-        $category = ProductCategory::factory()->create();
-        $unit = Unit::factory()->create();
-        // Sin el modelo: su default incluiría la columna que aún no existe
-        $make = fn (string $name) => DB::table('products')->insertGetId([
-            'product_category_id' => $category->id, 'unit_id' => $unit->id, 'name' => $name,
-        ]);
-        $sign = $make('Letrero');
-        $mug = $make('Taza');
-        $onlyWidth = $make('Solo ancho');
-
-        $order = Order::factory()->create();
-        $item = fn (int $productId, $w, $h) => DB::table('order_items')->insert([
-            'order_id' => $order->id, 'product_id' => $productId, 'quantity' => 1, 'width' => $w,
-            'height' => $h, 'unit_price' => 1, 'unit_cost' => 1, 'subtotal' => 1,
-        ]);
-        $item($sign, 60, 40);
-        $item($mug, 0, 0);
-        $item($onlyWidth, 50, 0);
+        expect(DB::table('products')->pluck('requires_dimensions', 'name')->map(fn ($v) => (bool) $v)->all())
+            ->toBe(['Letrero' => true, 'Taza' => false]);
 
         $migration->up();
-
-        expect(Product::pluck('requires_dimensions', 'name')->all())->toBe([
-            'Letrero' => true, 'Taza' => false, 'Solo ancho' => false,
-        ]);
+        expect(Schema::hasColumn('products', 'requires_dimensions'))->toBeFalse();
     });
 });

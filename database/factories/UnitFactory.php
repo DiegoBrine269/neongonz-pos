@@ -18,4 +18,10 @@ class UnitFactory extends Factory
             ['name' => 'Kilogramo', 'symbol' => 'kg'],
         ]);
     }
+
+    /** Metro cuadrado: sus productos se cotizan por medidas. */
+    public function squareMeter(): static
+    {
+        return $this->state(fn () => ['name' => 'Metro cuadrado', 'symbol' => Unit::SQUARE_METER_SYMBOL]);
+    }
 }

@@ -356,6 +356,14 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
 24. **Subidas de más de 1 MB a R2 se congelaban:** Guzzle manda `Expect: 100-Continue` desde 1 MB y
     la subida se quedaba esperando. El disco `r2` ahora usa `http.expect=false` y timeouts (10 s de
     conexión, 60 s en total) para fallar con error en vez de colgarse.
+25. **"Se cotiza por medidas" sale de la unidad:** ya no se captura por producto. Se cotiza por medidas
+    si la unidad es m² (por símbolo, `Unit::SQUARE_METER_SYMBOL`; en la BD de desarrollo es el id 2).
+    Migración `2026_12_07_000000` quita `products.requires_dimensions`; la API lo sigue mandando
+    calculado, así que las órdenes del frontend no cambiaron. `ProductForm` quitó el switch y muestra un
+    aviso al elegir m².
+26. **Solo usuarios autorizados:** `users.is_active` (default false, migración `2026_12_07_000001`;
+    todos los usuarios existentes quedaron sin acceso) y middleware `active` en las rutas protegidas.
+    Login responde 403 `inactive_user` y el registro ya no da token. Se activa a mano en la BD.
 
 Incidentes:
 

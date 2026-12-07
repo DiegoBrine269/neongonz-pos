@@ -90,10 +90,10 @@ class StoreOrderRequest extends FormRequest
     {
         $ids = array_filter(array_column((array) $this->input('items'), 'product_id'), 'is_numeric');
 
-        return $this->itemProducts ??= Product::whereIn('id', $ids)->get()->keyBy('id');
+        return $this->itemProducts ??= Product::with('unit')->whereIn('id', $ids)->get()->keyBy('id');
     }
 
-    /** true si la partida se cobra por m² (su producto se cotiza por medidas). */
+    /** true si la partida se cobra por m² (la unidad de su producto es m²; ver Product::requires_dimensions). */
     protected function itemByArea(array $item): bool
     {
         return (bool) $this->itemProducts()->get($item['product_id'] ?? null)?->requires_dimensions;

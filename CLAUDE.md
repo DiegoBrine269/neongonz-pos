@@ -49,7 +49,7 @@ vendor/bin/pint app/Http/Controllers/OrdersController.php
 | `order_statuses` | name, description? | Catálogo con IDs fijos (`OrderStatus::NAMES`, `OrderStatusSeeder`): 1 Pendiente de pago, 2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega, 5 Finalizada, 6 Cancelada. |
 | `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm; 0 si el producto no se cotiza por medidas. |
 | `payments` | order_id, amount, payment_date, method, reference?, notes? | Métodos en `Payment::METHODS`. |
-| `products` | product_category_id, unit_id, requires_dimensions, name, sku?, description?, photo?, price?, cost?, is_active | `photo` es ruta en el disco privado. `requires_dimensions` (default false): se cotiza por medidas. |
+| `products` | product_category_id, unit_id, name, sku?, description?, photo?, price?, cost?, is_active | `photo` es ruta en el disco privado. La API agrega `requires_dimensions` (calculado, no es columna): true si su unidad es m². |
 | `product_categories` | name, description?, is_active | |
 | `units` | name, symbol | |
 | `deliveries` | order_id, station_id, delivery_datetime | Sin timestamps. Una por cotización en la API. |
@@ -74,7 +74,10 @@ En `Order` las relaciones se llaman `customer`, `status` (no `order_status`), `i
 ## Reglas de negocio
 
 **Subtotal de una partida (`OrderItem::calculateSubtotal`)**
-- Depende de `products.requires_dimensions` ("se cotiza por medidas"):
+- Depende de si el producto **se cotiza por medidas**: su unidad tiene símbolo `m²`
+  (`Unit::SQUARE_METER_SYMBOL`, se identifica por símbolo porque los ids varían entre bases). No se
+  captura en el producto; la API lo expone como `requires_dimensions` (accessor de `Product`, carga la
+  unidad). Si se cambia el símbolo de esa unidad desde Unidades, sus productos dejan de ir por medidas.
   - **true:** ancho y alto (cm) son obligatorios y > 0 (`StoreOrderRequest::validateDimensions`,
     422 en `items.N.width`/`items.N.height`); subtotal `(ancho/100) × (alto/100) × cantidad × precio`.
   - **false:** no se piden; si llegan se ignoran y se guardan en 0. Subtotal `cantidad × precio`.
@@ -82,8 +85,8 @@ En `Order` las relaciones se llaman `customer`, `status` (no `order_status`), `i
   (`OrderItem::chargedByArea`: tiene ancho y alto), aunque el producto haya cambiado de "por medidas" o
   no (`UpdateOrderRequest::itemByArea`). Las partidas nuevas o que cambian de producto usan el valor
   actual del producto.
-- La migración `2026_12_04_000000` marcó como "por medidas" los productos que ya tenían partidas con
-  ancho y alto.
+- Historia: `2026_12_04_000000` agregó la columna `products.requires_dimensions` y
+  `2026_12_07_000000` la quitó al pasar la regla a la unidad.
 - Al editar, una partida conserva su `unit_cost` si no cambia de producto.
 - Cada subtotal y el total deben caber en `decimal(10,2)`; si una partida se pasa, ese error basta y
   no se repite en el total.
@@ -131,9 +134,18 @@ arte, entrega y PDF.
 Todo bajo `/api`; salvo `register` y `login`, requiere `Authorization: Bearer <token>`. Errores de
 validación: 422 estándar de Laravel en español (llaves como `items.0.product_id`).
 
+**Usuarios autorizados (`users.is_active`, default false):** solo los activos usan la app. Se activa
+**a mano en la BD** (no hay formulario; no es asignable en masa): `UPDATE users SET is_active = 1
+WHERE email = '…';`. El middleware `active` (`AppHttpMiddlewareEnsureUserIsActive`, alias en
+`bootstrap/app.php`) va junto a `auth:sanctum` en todas las rutas salvo `logout`, y responde 403
+`{ message, code: "inactive_user" }`. `login` responde lo mismo sin crear token (la contraseña se
+revisa antes, así que un 401 no revela si la cuenta existe). `register` crea la cuenta inactiva y no
+devuelve token. En pruebas, `User::factory()` es activo; `->inactive()` para lo contrario.
+
 | Método | Ruta | Notas |
 |---|---|---|
-| POST | `/register`, `/login`, `/logout` | Devuelven/revocan el token. |
+| POST | `/register` | Crea la cuenta inactiva: `{ user, message }`, sin token. |
+| POST | `/login`, `/logout` | Devuelve/revoca el token. `login` da 403 `inactive_user` si la cuenta no está autorizada. |
 | GET | `/user` | |
 | CRUD | `/customers` | `?search=` nombre, apellido, correo o teléfono (`Customer::scopeMatching`: cada palabra en cualquier campo; si parece teléfono, solo dígitos: "55 1234-56" encuentra "5512345678"). |
 | CRUD | `/products` | `?active=`, `?product_category_id=`, `?search=` (nombre o SKU). Foto por multipart. |

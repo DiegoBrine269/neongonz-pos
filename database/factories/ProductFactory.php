@@ -25,14 +25,13 @@ class ProductFactory extends Factory
             'price' => round($cost * 1.4, 2),
             'cost' => $cost,
             'is_active' => true,
-            'requires_dimensions' => false,
         ];
     }
 
-    /** Se cotiza por medidas (ancho × alto, por m²). */
+    /** Se cotiza por medidas: su unidad es el metro cuadrado. */
     public function withDimensions(): static
     {
-        return $this->state(fn () => ['requires_dimensions' => true]);
+        return $this->state(fn () => ['unit_id' => Unit::factory()->squareMeter()]);
     }
 
     public function inactive(): static

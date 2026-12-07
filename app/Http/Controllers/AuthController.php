@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Requests\GetUserRequest;
 use App\Http\Requests\StoreUserRequest;
 use App\Models\User;
@@ -11,14 +12,17 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
+    /**
+     * Crea la cuenta sin acceso (`is_active = false`) y sin token: hasta que
+     * se active a mano en la BD no puede iniciar sesión.
+     */
     public function register(StoreUserRequest $request): JsonResponse
     {
         $user = User::create($request->validated());
-        $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
             'user' => $user,
-            'token' => $token,
+            'message' => 'Cuenta creada. Podrás entrar cuando el administrador la autorice.',
         ], 201);
     }
 
@@ -32,6 +36,14 @@ class AuthController extends Controller
             return response()->json([
                 'message' => 'Credenciales inválidas',
             ], 401);
+        }
+
+        // Contraseña correcta pero sin autorización: no se crea token
+        if (! $user->is_active) {
+            return response()->json([
+                'message' => EnsureUserIsActive::MESSAGE,
+                'code' => 'inactive_user',
+            ], 403);
         }
 
         $token = $user->createToken('auth_token')->plainTextToken;

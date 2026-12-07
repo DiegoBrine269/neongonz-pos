@@ -180,7 +180,7 @@ describe('con sesión', function () {
         });
 
         it('cobra por m² solo si el producto se cotiza por medidas', function (bool $byArea, array $item, string $subtotal) {
-            $product = Product::factory()->create(['requires_dimensions' => $byArea]);
+            $product = $byArea ? Product::factory()->withDimensions()->create() : Product::factory()->create();
 
             $this->postJson('/api/orders', validOrderPayload([
                 'items' => [itemPayload($product, $item)],

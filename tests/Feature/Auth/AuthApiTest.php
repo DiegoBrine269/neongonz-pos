@@ -15,15 +15,24 @@ function validRegisterPayload(array $overrides = []): array
 }
 
 describe('POST /api/register', function () {
-    it('crea el usuario y devuelve su token', function () {
+    it('crea el usuario sin acceso y sin token', function () {
         $this->postJson('/api/register', validRegisterPayload())
             ->assertCreated()
             ->assertJsonPath('user.email', 'ana@example.com')
             ->assertJsonPath('user.last_name', 'López')
+            ->assertJsonPath('user.is_active', false)
+            ->assertJsonPath('message', 'Cuenta creada. Podrás entrar cuando el administrador la autorice.')
             ->assertJsonMissingPath('user.password')
-            ->assertJsonStructure(['user', 'token']);
+            ->assertJsonMissingPath('token');
 
-        expect(User::where('email', 'ana@example.com')->exists())->toBeTrue();
+        expect(User::where('email', 'ana@example.com')->value('is_active'))->toBeFalsy()
+            ->and(PersonalAccessToken::count())->toBe(0);
+    });
+
+    it('no deja autoactivarse al registrarse', function () {
+        $this->postJson('/api/register', validRegisterPayload(['is_active' => true]))
+            ->assertCreated()
+            ->assertJsonPath('user.is_active', false);
     });
 
     it('normaliza el correo', function () {

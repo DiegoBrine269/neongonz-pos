@@ -19,6 +19,14 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
+     * `is_active` no es asignable en masa: solo se activa a mano en la BD.
+     * Igual que el default de la columna, para que la respuesta al registrarse lo incluya.
+     */
+    protected $attributes = [
+        'is_active' => false,
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>
@@ -28,6 +36,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_active' => 'boolean',
         ];
     }
 }

@@ -4,6 +4,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Laravel\Sanctum\Sanctum;
@@ -118,7 +119,7 @@ it('no deja que el total quede por debajo de lo pagado', function () {
 
 describe('las partidas guardadas conservan su forma de cobro', function () {
     it('una partida por pieza no pide medidas aunque su producto ahora sea por medidas', function () {
-        $this->item->product->update(['requires_dimensions' => true]);
+        $this->item->product->update(['unit_id' => Unit::factory()->squareMeter()->create()->id]);
         $taza = Product::factory()->create();
 
         $this->post("/api/orders/{$this->order->id}", [

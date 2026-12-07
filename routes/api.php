@@ -15,9 +15,12 @@ use Illuminate\Support\Facades\Route;
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
 
-Route::middleware(['auth:sanctum'])->group(function () {
+// Cerrar sesión no exige estar autorizado (así un usuario desactivado puede salir)
+Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+
+// Todo lo demás: sesión válida y usuario autorizado (users.is_active)
+Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/user', fn (Request $request) => $request->user());
-    Route::post('/logout', [AuthController::class, 'logout']);
 
     Route::apiResource('customers', CustomersController::class);
     Route::apiResource('orders', OrdersController::class);
