@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Customer;
 use Illuminate\Validation\Rule;
 
 /**
@@ -21,7 +22,7 @@ class UpdateCustomerRequest extends StoreCustomerRequest
                 'sometimes', 'nullable', 'email', 'max:255',
                 Rule::unique('customers', 'email')->ignore($this->route('customer')),
             ],
-            'phone' => [$required, 'required', 'string', 'max:20'],
+            'phone' => [$required, 'required', 'string', 'digits:'.Customer::PHONE_DIGITS],
         ];
     }
 }

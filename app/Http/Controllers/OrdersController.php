@@ -162,7 +162,7 @@ class OrdersController extends Controller
         // La entrega y el PDF se generan a partir de la cotización: se eliminan con ella.
         if ($order->payments()->exists()) {
             return response()->json([
-                'message' => 'Esta cotización tiene pagos y no se puede eliminar. Cámbiala a "Cancelado".',
+                'message' => 'Esta orden tiene pagos y no se puede eliminar. Elimina sus pagos primero o cámbiala a “Cancelada”.',
             ], 409);
         }
 

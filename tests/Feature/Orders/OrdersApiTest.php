@@ -577,7 +577,7 @@ describe('con sesión', function () {
 
             $this->deleteJson("/api/orders/{$order->id}")
                 ->assertStatus(409)
-                ->assertJsonPath('message', fn ($m) => str_contains($m, 'Cancelado'));
+                ->assertJsonPath('message', 'Esta orden tiene pagos y no se puede eliminar. Elimina sus pagos primero o cámbiala a “Cancelada”.');
 
             $this->assertModelExists($order);
         });

@@ -121,13 +121,35 @@ describe('con sesión', function () {
                 ->assertJsonMissingValidationErrors(['email']);
         });
 
-        it('valida formato de correo y largo del teléfono', function () {
-            $this->postJson('/api/customers', validCustomerPayload([
-                'email' => 'no-es-correo',
-                'phone' => str_repeat('1', 21),
-            ]))
+        it('valida formato de correo', function () {
+            $this->postJson('/api/customers', validCustomerPayload(['email' => 'no-es-correo']))
                 ->assertUnprocessable()
-                ->assertJsonValidationErrors(['email', 'phone']);
+                ->assertJsonValidationErrors(['email']);
+        });
+
+        it('guarda el teléfono sin espacios y solo los últimos 10 dígitos', function (string $phone) {
+            $this->postJson('/api/customers', validCustomerPayload(['phone' => $phone]))
+                ->assertCreated()
+                ->assertJsonPath('phone', '5512345678');
+
+            $this->assertDatabaseHas('customers', ['phone' => '5512345678']);
+        })->with([
+            'con espacios' => ['55 1234 5678'],
+            'con guiones y paréntesis' => ['(55) 1234-5678'],
+            'con +52' => ['+52 55 1234 5678'],
+            'con 52 pegado' => ['525512345678'],
+            'con +52 1 (celular antiguo)' => ['+52 1 55 1234 5678'],
+        ]);
+
+        it('rechaza un teléfono con menos de 10 dígitos', function () {
+            $this->postJson('/api/customers', validCustomerPayload(['phone' => '55 1234 567']))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone' => 'El teléfono debe tener al menos 10 dígitos.']);
+
+            // Sin dígitos queda vacío: "obligatorio"
+            $this->postJson('/api/customers', validCustomerPayload(['phone' => 'abc']))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone']);
         });
 
         it('no permite correo duplicado, sin importar mayúsculas', function () {
@@ -203,6 +225,35 @@ describe('con sesión', function () {
                 ->assertOk()
                 ->assertJsonPath('phone', '5500000000')
                 ->assertJsonPath('email', $customer->email);
+        });
+
+        it('al editar también normaliza el teléfono', function () {
+            $customer = Customer::factory()->create();
+
+            $this->patchJson("/api/customers/{$customer->id}", ['phone' => '+52 (55) 9876-5432'])
+                ->assertOk()
+                ->assertJsonPath('phone', '5598765432');
+
+            $this->patchJson("/api/customers/{$customer->id}", ['phone' => '987'])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone']);
+        });
+    });
+
+    describe('migración de teléfonos', function () {
+        it('normaliza los teléfonos que ya estaban guardados', function () {
+            $id = fn (string $phone) => DB::table('customers')->insertGetId([
+                'first_name' => 'A', 'last_name' => 'B', 'phone' => $phone,
+            ]);
+            $withCode = $id('+52 55 1234 5678');
+            $spaces = $id('55 7777-8888');
+            $clean = $id('5511112222');
+
+            (require database_path('migrations/2026_12_07_000002_normalize_customer_phones.php'))->up();
+
+            expect(DB::table('customers')->pluck('phone', 'id')->all())->toBe([
+                $withCode => '5512345678', $spaces => '5577778888', $clean => '5511112222',
+            ]);
         });
     });
 

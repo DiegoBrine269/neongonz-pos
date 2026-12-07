@@ -364,6 +364,11 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
 26. **Solo usuarios autorizados:** `users.is_active` (default false, migración `2026_12_07_000001`;
     todos los usuarios existentes quedaron sin acceso) y middleware `active` en las rutas protegidas.
     Login responde 403 `inactive_user` y el registro ya no da token. Se activa a mano en la BD.
+27. **Teléfono de clientes normalizado:** solo dígitos y los últimos 10 (sin lada `+52`), al crear y
+    editar (`Customer::normalizePhone`); menos de 10 dígitos → 422. Migración `2026_12_07_000002`
+    normalizó los existentes (irreversible). El frontend manda el teléfono ya normalizado.
+28. **Eliminar órdenes desde el frontend** (detalle y menú de cada fila del historial). La API ya
+    existía (`DELETE /orders/{id}`, 409 si tiene pagos); solo cambió su mensaje a "orden"/"Cancelada".
 
 Incidentes:
 

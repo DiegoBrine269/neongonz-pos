@@ -44,7 +44,7 @@ vendor/bin/pint app/Http/Controllers/OrdersController.php
 
 | Tabla | Columnas | Notas |
 |---|---|---|
-| `customers` | first_name, last_name, email?, phone | `phone` obligatorio; `email` opcional y único entre los que lo tienen. |
+| `customers` | first_name, last_name, email?, phone | `phone` obligatorio: se guardan solo dígitos y los últimos 10 (`Customer::normalizePhone`, mutador del modelo y `prepareForValidation`; descarta `+52`); menos de 10 dígitos → 422. `email` opcional y único entre los que lo tienen. |
 | `orders` | customer_id, order_date, order_status_id, total, delivery_fee | "Cotización"/"orden". `total` = productos + `delivery_fee`. |
 | `order_statuses` | name, description? | Catálogo con IDs fijos (`OrderStatus::NAMES`, `OrderStatusSeeder`): 1 Pendiente de pago, 2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega, 5 Finalizada, 6 Cancelada. |
 | `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm; 0 si el producto no se cotiza por medidas. |
