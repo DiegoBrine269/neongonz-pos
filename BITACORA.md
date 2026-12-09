@@ -381,6 +381,10 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
     pruebas de edición en `OrderItemsEditTest` (conserva arte y costo, cambio de producto, medidas
     obligatorias, reemplazo de arte, total menor que lo pagado). En el frontend, `AddItemDialog` pasó
     a `ItemDialog` (agregar y editar).
+32. **Dashboard (inicio):** `GET /dashboard` (`DashboardController`) con cobrado/vendido de hoy, ayer,
+    el mes y el mismo tramo del mes pasado, por cobrar, 30 días, métodos de pago, productos más
+    vendidos, órdenes en curso, últimas órdenes y próximas entregas. La fecha la manda el navegador.
+    Pruebas en `tests/Feature/Dashboard/DashboardApiTest.php`. En el frontend, `pages/Dashboard`.
 
 Incidentes:
 

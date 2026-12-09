@@ -148,6 +148,7 @@ devuelve token. En pruebas, `User::factory()` es activo; `->inactive()` para lo 
 
 | Método | Ruta | Notas |
 |---|---|---|
+| GET | `/dashboard?date=YYYY-MM-DD` | Inicio (`DashboardController`, invocable). `date` = "hoy" del navegador (default: hoy del servidor). Devuelve `today`, `yesterday`, `month` (del 1 a hoy), `previous_month` (mismo tramo), cada uno con `collected` (pagos por `payment_date`, incluidas canceladas), `payments_count`, `orders_count`, `sold`, `average_ticket` (órdenes por `order_date`, sin canceladas); `receivable` (saldo de no canceladas); `daily` (30 días con ceros); `payment_methods` y `top_products` (5) del mes; `pipeline` (estados 1–4); `recent_orders` (8); `upcoming_deliveries` (hoy + 6 días, sin canceladas). |
 | POST | `/register` | Crea la cuenta inactiva: `{ user, message }`, sin token. |
 | POST | `/login`, `/logout` | Devuelve/revoca el token. `login` da 403 `inactive_user` si la cuenta no está autorizada. |
 | GET | `/user` | |

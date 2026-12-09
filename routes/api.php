@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CustomersController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\OrdersController;
 use App\Http\Controllers\OrderStatusesController;
 use App\Http\Controllers\PaymentsController;
@@ -21,6 +22,7 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanc
 // Todo lo demás: sesión válida y usuario autorizado (users.is_active)
 Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/user', fn (Request $request) => $request->user());
+    Route::get('/dashboard', DashboardController::class);
 
     Route::apiResource('customers', CustomersController::class);
     Route::apiResource('orders', OrdersController::class);
