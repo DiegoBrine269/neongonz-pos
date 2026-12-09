@@ -123,12 +123,12 @@ describe('órdenes', function () {
     it('un producto por medidas cobra por m²', function () {
         $product = Product::factory()->withDimensions()->create();
 
-        // 1.2 × 0.8 × 2 × $100 = $192
+        // 1.2 × 0.8 × 2 × $100 = $192 → $195 (múltiplo de 5)
         $this->postJson('/api/orders', validOrderPayload([
             'items' => [itemWithoutDimensions($product, ['width' => 120, 'height' => 80])],
         ]))
             ->assertCreated()
-            ->assertJsonPath('items.0.subtotal', '192.00')
+            ->assertJsonPath('items.0.subtotal', '195.00')
             ->assertJsonPath('items.0.width', '120.00');
     });
 

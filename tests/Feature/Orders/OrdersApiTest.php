@@ -162,21 +162,21 @@ describe('con sesión', function () {
             ]);
 
             // Partida 1 (60×40 cm): 0.6 × 0.4 × 2 × 1500 = 720
-            // Partida 2 (sin medidas): 1.5 × 99.99 = 149.985 → 149.99
+            // Partida 2 (sin medidas): 1.5 × 99.99 = 149.985 → 149.99 → $150 (múltiplo de 5)
             $response = $this->postJson('/api/orders', $payload)
                 ->assertCreated()
-                ->assertJsonPath('total', '869.99')
+                ->assertJsonPath('total', '870.00')
                 ->assertJsonPath('order_date', '2026-12-01')
                 ->assertJsonPath('customer.id', $payload['customer_id'])
                 ->assertJsonPath('items.0.subtotal', '720.00')
-                ->assertJsonPath('items.1.subtotal', '149.99')
+                ->assertJsonPath('items.1.subtotal', '150.00')
                 ->assertJsonPath('items.0.unit_cost', '800.00')
                 ->assertJsonPath('items.0.notes', 'Rosa neón')
                 ->assertJsonPath('items.1.unit_cost', '50.00')
                 ->assertJsonStructure(['items' => [['product' => ['id', 'name', 'unit' => ['symbol']]]]]);
 
             $this->assertDatabaseCount('order_items', 2);
-            $this->assertDatabaseHas('orders', ['id' => $response->json('id'), 'total' => 869.99]);
+            $this->assertDatabaseHas('orders', ['id' => $response->json('id'), 'total' => 870]);
         });
 
         it('cobra por m² solo si el producto se cotiza por medidas', function (bool $byArea, array $item, string $subtotal) {
@@ -188,8 +188,8 @@ describe('con sesión', function () {
                 ->assertCreated()
                 ->assertJsonPath('items.0.subtotal', $subtotal);
         })->with([
-            'por medidas, 250×120 cm, 3 piezas' => [true, ['width' => 250, 'height' => 120, 'quantity' => 3, 'unit_price' => 1234.56], '11111.04'],
-            'por medidas, redondea a centavos' => [true, ['width' => 33.33, 'height' => 33.33, 'quantity' => 1, 'unit_price' => 100], '11.11'],
+            'por medidas, 250×120 cm, 3 piezas' => [true, ['width' => 250, 'height' => 120, 'quantity' => 3, 'unit_price' => 1234.56], '11115.00'], // 11,111.04 → 11,115
+            'por medidas, 33.33×33.33 cm' => [true, ['width' => 33.33, 'height' => 33.33, 'quantity' => 1, 'unit_price' => 100], '15.00'], // 11.11 → 15
             'por pieza, sin medidas' => [false, ['width' => 0, 'height' => 0, 'quantity' => 3, 'unit_price' => 100], '300.00'],
             'por pieza, ignora las medidas' => [false, ['width' => 50, 'height' => 50, 'quantity' => 3, 'unit_price' => 100], '300.00'],
         ]);
@@ -209,12 +209,21 @@ describe('con sesión', function () {
             $this->assertDatabaseCount('orders', 0);
         });
 
-        it('acepta un subtotal exactamente en el máximo', function () {
+        it('acepta el subtotal más alto que cabe ya redondeado a múltiplo de 5', function () {
             $this->postJson('/api/orders', validOrderPayload([
-                'items' => [itemPayload(Product::factory()->create(), ['quantity' => 1, 'unit_price' => '99999999.99'])],
+                'items' => [itemPayload(Product::factory()->create(), ['quantity' => 1, 'unit_price' => '99999995'])],
             ]))
                 ->assertCreated()
-                ->assertJsonPath('total', '99999999.99');
+                ->assertJsonPath('total', '99999995.00');
+        });
+
+        it('rechaza un subtotal que al redondearlo ya no cabe', function () {
+            // $99,999,995.01 → $100,000,000
+            $this->postJson('/api/orders', validOrderPayload([
+                'items' => [itemPayload(Product::factory()->create(), ['quantity' => 1, 'unit_price' => '99999995.01'])],
+            ]))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['items.0.subtotal']);
         });
 
         it('rechaza un total que no cabe aunque cada partida sí quepa', function () {
@@ -505,7 +514,7 @@ describe('con sesión', function () {
             Payment::factory()->for($order)->create(['amount' => 500]);
 
             $this->putJson("/api/orders/{$order->id}", validOrderPayload([
-                'items' => [itemPayload($item, ['quantity' => 1, 'unit_price' => 499.99])],
+                'items' => [itemPayload($item, ['quantity' => 1, 'unit_price' => 494.99])], // → $495
             ]))
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['total']);
@@ -568,18 +577,23 @@ describe('con sesión', function () {
             $this->disk->assertMissing('artworks/arte.pdf');
         });
 
-        it('no elimina una cotización con pagos', function () {
+        it('elimina una cotización con pagos junto con sus pagos', function () {
             $order = Order::factory()->create();
-            OrderItem::factory()->for($order)->create();
-            $order->payments()->create([
-                'amount' => 100, 'payment_date' => '2026-12-01', 'method' => 'Efectivo',
+            $item = OrderItem::factory()->for($order)->create();
+            $payment = $order->payments()->create([
+                'amount' => 100, 'payment_date' => '2026-12-01', 'method' => 'efectivo',
+            ]);
+            $other = Order::factory()->create();
+            $otherPayment = $other->payments()->create([
+                'amount' => 50, 'payment_date' => '2026-12-01', 'method' => 'efectivo',
             ]);
 
-            $this->deleteJson("/api/orders/{$order->id}")
-                ->assertStatus(409)
-                ->assertJsonPath('message', 'Esta orden tiene pagos y no se puede eliminar. Elimina sus pagos primero o cámbiala a “Cancelada”.');
+            $this->deleteJson("/api/orders/{$order->id}")->assertNoContent();
 
-            $this->assertModelExists($order);
+            $this->assertModelMissing($order);
+            $this->assertModelMissing($item);
+            $this->assertModelMissing($payment);
+            $this->assertModelExists($otherPayment);
         });
     });
 });

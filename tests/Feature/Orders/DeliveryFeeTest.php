@@ -76,16 +76,24 @@ describe('con sesión', function () {
 
     describe('POST /api/orders', function () {
         it('suma la cuota de entrega al total si los productos suman menos de $500', function () {
-            $response = $this->postJson('/api/orders', feeOrderPayload(499.99))
+            $response = $this->postJson('/api/orders', feeOrderPayload(495))
                 ->assertCreated()
                 ->assertJsonPath('delivery_fee', '25.00')
-                ->assertJsonPath('total', '524.99');
+                ->assertJsonPath('total', '520.00');
 
             $this->assertDatabaseHas('orders', [
                 'id' => $response->json('id'),
                 'delivery_fee' => 25,
-                'total' => 524.99,
+                'total' => 520,
             ]);
+        });
+
+        it('decide la cuota con el subtotal ya redondeado', function () {
+            // $495.01 se cobra como $500: ya no paga cuota
+            $this->postJson('/api/orders', feeOrderPayload(495.01))
+                ->assertCreated()
+                ->assertJsonPath('delivery_fee', '0.00')
+                ->assertJsonPath('total', '500.00');
         });
 
         it('no cobra cuota desde $500 o sin entrega', function (float $price, bool $delivery, string $total) {

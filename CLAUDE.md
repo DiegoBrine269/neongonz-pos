@@ -81,6 +81,10 @@ En `Order` las relaciones se llaman `customer`, `status` (no `order_status`), `i
   - **true:** ancho y alto (cm) son obligatorios y > 0 (`StoreOrderRequest::validateDimensions`,
     422 en `items.N.width`/`items.N.height`); subtotal `(ancho/100) × (alto/100) × cantidad × precio`.
   - **false:** no se piden; si llegan se ignoran y se guardan en 0. Subtotal `cantidad × precio`.
+- **Redondeo:** el subtotal se redondea a centavos (mitad hacia arriba) y luego **hacia arriba al
+  múltiplo de $5** (`OrderItem::PRICE_STEP`, `roundUpToStep`): 149.99 → 150, 151 → 155, 10 → 10. El
+  máximo de `decimal(10,2)` y la cuota de entrega usan el subtotal ya redondeado (el mayor que cabe es
+  $99,999,995). Igual en el frontend (`orderSchema.js`).
 - Al editar, una partida guardada que **conserva su producto** se cobra como se guardó
   (`OrderItem::chargedByArea`: tiene ancho y alto), aunque el producto haya cambiado de "por medidas" o
   no (`UpdateOrderRequest::itemByArea`). Las partidas nuevas o que cambian de producto usan el valor
@@ -126,8 +130,8 @@ En `Order` las relaciones se llaman `customer`, `status` (no `order_status`), `i
 - `DELETE` responde **409** si está en uso (producto con partidas, categoría o unidad con productos).
 - `GET /product-categories` devuelve solo activas; `?all=1` todas.
 
-**Eliminar una cotización:** 409 si tiene pagos; si no, se borran con ella partidas, archivos de
-arte, entrega y PDF.
+**Eliminar una cotización:** se borran con ella partidas, archivos de arte, pagos, entrega y PDF
+(no hay 409 por pagos).
 
 ## API
 
@@ -164,7 +168,7 @@ devuelve token. En pruebas, `User::factory()` es activo; `->inactive()` para lo 
 **Multipart al editar:** PHP no procesa archivos en PUT/PATCH; se envía `POST` con `_method=PUT`
 (o `PATCH`).
 
-**Agregar/quitar productos de una orden** (detalle en el frontend): `POST /orders/{id}` con
+**Agregar, editar y quitar productos de una orden** (detalle en el frontend): `POST /orders/{id}` con
 `_method=PATCH` y la lista completa en `items`. Las partidas con `id` se actualizan con lo que llega
 (el frontend las reenvía tal cual; sin `notes` quedan en null; el archivo de arte se conserva si no
 llega otro), las nuevas se crean y las que faltan se eliminan con su archivo. Las partidas guardadas

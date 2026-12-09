@@ -167,3 +167,93 @@ describe('las partidas guardadas conservan su forma de cobro', function () {
             ->assertJsonValidationErrors(['items.0.width', 'items.0.height']);
     });
 });
+
+describe('editar una partida', function () {
+    it('cambia cantidad, precio y notas; conserva su archivo de arte y su costo', function () {
+        $this->item->update(['unit_cost' => 120]);
+
+        $this->post("/api/orders/{$this->order->id}", [
+            '_method' => 'PATCH',
+            'items' => [[...keptItem($this->item), 'quantity' => '3', 'unit_price' => '251', 'notes' => 'Azul']],
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            // 3 × 251 = 753 → 755
+            ->assertJsonPath('total', '755.00')
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.id', $this->item->id)
+            ->assertJsonPath('items.0.subtotal', '755.00');
+
+        $this->item->refresh();
+        expect($this->item->quantity)->toBe('3.00')
+            ->and($this->item->notes)->toBe('Azul')
+            ->and($this->item->unit_cost)->toBe('120.00')
+            ->and($this->item->artwork_file_path)->toBe('artworks/viejo.png');
+        $this->disk->assertExists('artworks/viejo.png');
+    });
+
+    it('borra las notas si no se mandan', function () {
+        $item = keptItem($this->item);
+        unset($item['notes']);
+
+        $this->post("/api/orders/{$this->order->id}", ['_method' => 'PATCH', 'items' => [$item]], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        expect($this->item->refresh()->notes)->toBeNull();
+    });
+
+    it('cambia de producto: toma el costo del nuevo y cobra por m² si va por medidas', function () {
+        $product = Product::factory()->withDimensions()->create(['cost' => 90]);
+
+        $this->post("/api/orders/{$this->order->id}", [
+            '_method' => 'PATCH',
+            'items' => [[
+                'id' => $this->item->id, 'product_id' => $product->id, 'quantity' => '1',
+                'width' => '100', 'height' => '100', 'unit_price' => '1000',
+            ]],
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('total', '1000.00')
+            ->assertJsonPath('items.0.product_id', $product->id)
+            ->assertJsonPath('items.0.unit_cost', '90.00')
+            ->assertJsonPath('items.0.width', '100.00');
+
+        $this->assertDatabaseCount('order_items', 1);
+    });
+
+    it('al cambiar a un producto por medidas exige ancho y alto', function () {
+        $product = Product::factory()->withDimensions()->create();
+
+        $this->post("/api/orders/{$this->order->id}", [
+            '_method' => 'PATCH',
+            'items' => [['id' => $this->item->id, 'product_id' => $product->id, 'quantity' => '1', 'unit_price' => '1000']],
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['items.0.width', 'items.0.height']);
+    });
+
+    it('reemplaza el archivo de arte y borra el anterior', function () {
+        $this->post("/api/orders/{$this->order->id}", [
+            '_method' => 'PATCH',
+            'items' => [[...keptItem($this->item), 'artwork_file' => UploadedFile::fake()->image('nuevo.png')]],
+        ], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        $path = $this->item->refresh()->artwork_file_path;
+        expect($path)->not->toBe('artworks/viejo.png');
+        $this->disk->assertExists($path);
+        $this->disk->assertMissing('artworks/viejo.png');
+    });
+
+    it('no deja que el nuevo total quede por debajo de lo pagado', function () {
+        Payment::factory()->for($this->order)->create(['amount' => 500]);
+
+        $this->post("/api/orders/{$this->order->id}", [
+            '_method' => 'PATCH',
+            'items' => [[...keptItem($this->item), 'quantity' => '1']],
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['total']);
+
+        expect($this->item->refresh()->quantity)->toBe('2.00');
+    });
+});

@@ -369,6 +369,18 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
     normalizó los existentes (irreversible). El frontend manda el teléfono ya normalizado.
 28. **Eliminar órdenes desde el frontend** (detalle y menú de cada fila del historial). La API ya
     existía (`DELETE /orders/{id}`, 409 si tiene pagos); solo cambió su mensaje a "orden"/"Cancelada".
+29. **Eliminar órdenes con pagos:** `DELETE /orders/{id}` ya no responde 409; borra también los
+    pagos de la orden. El frontend avisa en la confirmación cuánto se pagó.
+30. **Subtotal redondeado a múltiplo de $5:** `OrderItem::calculateSubtotal` redondea a centavos y
+    luego hacia arriba al múltiplo de $5 (`PRICE_STEP`, `roundUpToStep`): 149.99 → 150, 151 → 155.
+    El máximo de `decimal(10,2)` y la cuota de entrega se revisan con el subtotal ya redondeado. Las
+    partidas guardadas antes no cambian hasta que se editen las partidas de su orden. Igual en el
+    frontend (`orderSchema.js`), que muestra el cálculo sin redondear junto al subtotal.
+31. **Editar partidas desde el detalle** (producto, medidas, cantidad, precio, notas, arte). Sin
+    cambios en la API: `PATCH /orders/{id}` ya sincronizaba la lista completa por `id`. Se agregaron
+    pruebas de edición en `OrderItemsEditTest` (conserva arte y costo, cambio de producto, medidas
+    obligatorias, reemplazo de arte, total menor que lo pagado). En el frontend, `AddItemDialog` pasó
+    a `ItemDialog` (agregar y editar).
 
 Incidentes:
 

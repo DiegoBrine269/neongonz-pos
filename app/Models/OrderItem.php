@@ -54,7 +54,8 @@ class OrderItem extends Model
     }
 
     /**
-     * Subtotal de una partida, redondeado a centavos (mitad hacia arriba).
+     * Subtotal de una partida: se redondea a centavos (mitad hacia arriba) y
+     * luego hacia arriba al múltiplo de $5 (PRICE_STEP): 149.99 → 150, 151 → 155.
      * Recibe un arreglo con quantity, unit_price, width y height, y si el
      * producto se cotiza por medidas (Product::requires_dimensions):
      *
@@ -79,7 +80,18 @@ class OrderItem extends Model
             $amount = $amount->multipliedBy($squareMeters);
         }
 
-        return $amount->toScale(2, RoundingMode::HalfUp);
+        return self::roundUpToStep($amount->toScale(2, RoundingMode::HalfUp));
+    }
+
+    /** Múltiplo al que se redondea hacia arriba el subtotal de cada partida (en pesos). */
+    public const PRICE_STEP = 5;
+
+    /** Redondea hacia arriba al múltiplo de PRICE_STEP: 0 → 0, 0.01 → 5, 10 → 10, 10.01 → 15. */
+    public static function roundUpToStep(BigDecimal $amount): BigDecimal
+    {
+        return $amount->dividedBy(self::PRICE_STEP, 0, RoundingMode::Ceiling)
+            ->multipliedBy(self::PRICE_STEP)
+            ->toScale(2);
     }
 
     /**

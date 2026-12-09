@@ -157,16 +157,12 @@ class OrdersController extends Controller
         );
     }
 
-    public function destroy(Order $order): JsonResponse|Response
+    public function destroy(Order $order): Response
     {
-        // La entrega y el PDF se generan a partir de la cotización: se eliminan con ella.
-        if ($order->payments()->exists()) {
-            return response()->json([
-                'message' => 'Esta orden tiene pagos y no se puede eliminar. Elimina sus pagos primero o cámbiala a “Cancelada”.',
-            ], 409);
-        }
-
+        // Todo lo de la cotización se elimina con ella: partidas, archivos de arte,
+        // pagos, entrega y PDF.
         $this->transaction(function () use ($order) {
+            $order->payments()->delete();
             foreach ($order->items as $item) {
                 $this->forgetArtwork($item);
             }
