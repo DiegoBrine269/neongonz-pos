@@ -50,6 +50,9 @@
         .items th { background: #f3f4f6; font-size: 8pt; text-align: left; padding: 5pt 6pt; border-bottom: 1pt solid #e5e7eb; }
         .items td { padding: 6pt; border-bottom: 1pt solid #f3f4f6; vertical-align: top; }
         .items .notes { font-size: 8pt; color: #6b7280; }
+        .items .photo { width: 64pt; text-align: center; }
+        .items .photo img { max-width: 60pt; max-height: 60pt; border-radius: 3pt; }
+        .items td.photo { font-size: 7pt; color: #9ca3af; vertical-align: middle; }
 
         .totals { width: 45%; margin-left: 55%; margin-top: 10pt; }
         .totals td { padding: 3pt 6pt; }
@@ -128,6 +131,7 @@
                 <tr>
                     <th class="right">Cant.</th>
                     <th>Producto</th>
+                    <th class="photo">Imagen de ejemplo</th>
                     <th class="nowrap">Medidas</th>
                     <th class="right">Precio</th>
                     <th class="right">Importe</th>
@@ -140,6 +144,13 @@
                         <td>
                             {{ $item->product?->name }}
                             @if ($item->notes)<div class="notes">{{ $item->notes }}</div>@endif
+                        </td>
+                        <td class="photo">
+                            @if ($photo = $productPhotos[$item->product_id] ?? null)
+                                <img src="{{ $photo }}" alt="{{ $item->product?->name }}">
+                            @else
+                                Sin imagen
+                            @endif
                         </td>
                         <td class="nowrap">
                             {{ $hasDimensions($item) ? $qty($item->width).' × '.$qty($item->height).' cm' : '—' }}

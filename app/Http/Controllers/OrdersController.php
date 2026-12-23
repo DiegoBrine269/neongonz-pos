@@ -31,7 +31,7 @@ class OrdersController extends Controller
     /**
      * Lista paginada, de la más reciente a la más antigua.
      * Filtros: ?customer_id=, ?order_status_id=, ?from=YYYY-MM-DD, ?to=YYYY-MM-DD,
-     * ?payment_status=pending|paid, ?search= (folio o cliente), ?per_page= (máx. 100)
+     * ?payment_status=pending|paid, ?search= (folio, cliente o partidas; ver Order::scopeMatching), ?per_page= (máx. 100)
      */
     public function index(Request $request): JsonResponse
     {
@@ -55,13 +55,7 @@ class OrdersController extends Controller
             ->withSum('payments as paid', 'amount')
             ->when(($filters['payment_status'] ?? null) === 'pending', fn ($q) => $q->whereRaw("orders.total > $paidSql"))
             ->when(($filters['payment_status'] ?? null) === 'paid', fn ($q) => $q->whereRaw("orders.total <= $paidSql"))
-            // Folio (#12 o 12) o cliente (Customer::scopeMatching: nombre, correo o teléfono)
-            ->when($search !== '', function ($q) use ($search) {
-                $folio = ltrim($search, '#');
-                $q->where(fn ($q) => $q
-                    ->when(ctype_digit($folio), fn ($q) => $q->orWhere('orders.id', (int) $folio))
-                    ->orWhereHas('customer', fn ($c) => $c->matching($search)));
-            })
+            ->when($search !== '', fn ($q) => $q->matching($search))
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
             ->when($filters['order_status_id'] ?? null, fn ($q, $v) => $q->where('order_status_id', $v))
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('order_date', '>=', $v))

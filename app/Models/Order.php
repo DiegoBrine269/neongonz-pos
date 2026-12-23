@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\Search;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -57,6 +59,44 @@ class Order extends Model
     public function status(): BelongsTo
     {
         return $this->belongsTo(OrderStatus::class, 'order_status_id');
+    }
+
+    /**
+     * Búsqueda del historial (sin distinguir mayúsculas ni tildes):
+     * - Folio: "#12" o "12" (además de lo siguiente).
+     * - Si parece teléfono, compara los dígitos del teléfono del cliente.
+     * - Si no, cada palabra debe estar en el cliente (nombre, correo o
+     *   teléfono) o en alguna partida (nombre del producto o notas), en
+     *   cualquier orden: "jose vinil" encuentra las de José con vinil.
+     */
+    public function scopeMatching(Builder $query, string $search): void
+    {
+        $search = trim($search);
+        if ($search === '') {
+            return;
+        }
+
+        $folio = ltrim($search, '#');
+
+        $query->where(function (Builder $q) use ($search, $folio) {
+            $q->when(ctype_digit($folio), fn ($q) => $q->orWhere('orders.id', (int) $folio));
+
+            if (Customer::looksLikePhone($search)) {
+                $q->orWhereHas('customer', fn ($c) => $c->matching($search));
+
+                return;
+            }
+
+            $q->orWhere(function (Builder $q) use ($search) {
+                foreach (Search::words($search) as $word) {
+                    $q->where(fn (Builder $q) => $q
+                        ->whereHas('customer', fn ($c) => $c->matchingWord($word))
+                        ->orWhereHas('items', fn ($i) => $i->where(fn ($i) => $i
+                            ->whereHas('product', fn ($p) => Search::whereAnyContains($p, ['name'], $word))
+                            ->orWhere(fn ($n) => Search::whereAnyContains($n, ['notes'], $word)))));
+                }
+            });
+        });
     }
 
     public function items(): HasMany

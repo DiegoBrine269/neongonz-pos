@@ -385,6 +385,16 @@ Trabajo hecho hasta el 1 de diciembre de 2026 (el repo aún no tiene commits).
     el mes y el mismo tramo del mes pasado, por cobrar, 30 días, métodos de pago, productos más
     vendidos, órdenes en curso, últimas órdenes y próximas entregas. La fecha la manda el navegador.
     Pruebas en `tests/Feature/Dashboard/DashboardApiTest.php`. En el frontend, `pages/Dashboard`.
+33. **Imagen de ejemplo en el PDF:** columna con la foto de cada producto, incrustada como miniatura
+    JPEG desde el disco privado (`InvoiceGenerator::productPhotos`); "Sin imagen" si no tiene o no se
+    puede leer. Pruebas en `InvoicesTest` (describe "imagen de ejemplo de los productos").
+34. **Búsqueda sin tildes y en partidas:** `App\Support\Search` normaliza en SQL (`replace` + `lower`,
+    igual en SQLite, MySQL y PostgreSQL) y en PHP. `Order::scopeMatching` (historial) busca cada
+    palabra en el cliente o en las partidas (nombre del producto o notas); `Customer::scopeMatching`
+    también ignora tildes. En PostgreSQL además corrige que `like` distinguía mayúsculas.
+35. **Teléfono único:** migración `2026_12_21_000001_make_customer_phone_unique` (si hay repetidos se
+    detiene y los lista, para resolverlos a mano) y `Rule::unique` en Store/UpdateCustomerRequest
+    sobre el teléfono normalizado. `CustomerFactory` genera teléfonos con `unique()`.
 
 Incidentes:
 

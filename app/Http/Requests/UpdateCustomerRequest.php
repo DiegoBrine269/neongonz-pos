@@ -7,7 +7,7 @@ use Illuminate\Validation\Rule;
 
 /**
  * PUT valida todo; PATCH solo los campos que vienen. El correo es opcional
- * en ambos (con null se quita); el teléfono no se puede quitar.
+ * en ambos (con null se quita); el teléfono no se puede quitar. Ambos son únicos.
  */
 class UpdateCustomerRequest extends StoreCustomerRequest
 {
@@ -22,7 +22,10 @@ class UpdateCustomerRequest extends StoreCustomerRequest
                 'sometimes', 'nullable', 'email', 'max:255',
                 Rule::unique('customers', 'email')->ignore($this->route('customer')),
             ],
-            'phone' => [$required, 'required', 'string', 'digits:'.Customer::PHONE_DIGITS],
+            'phone' => [
+                $required, 'required', 'string', 'digits:'.Customer::PHONE_DIGITS,
+                Rule::unique('customers', 'phone')->ignore($this->route('customer')),
+            ],
         ];
     }
 }

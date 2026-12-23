@@ -31,9 +31,9 @@ class StoreCustomerRequest extends FormRequest
         return [
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
-            // El teléfono es el dato obligatorio; el correo es opcional pero único
+            // El teléfono es obligatorio y único; el correo es opcional pero único
             'email' => ['nullable', 'email', 'max:255', Rule::unique('customers', 'email')],
-            'phone' => ['required', 'string', 'digits:'.Customer::PHONE_DIGITS],
+            'phone' => ['required', 'string', 'digits:'.Customer::PHONE_DIGITS, Rule::unique('customers', 'phone')],
         ];
     }
 
@@ -41,6 +41,7 @@ class StoreCustomerRequest extends FormRequest
     {
         return [
             'phone.digits' => 'El teléfono debe tener al menos 10 dígitos.',
+            'phone.unique' => 'Ya hay un cliente con este teléfono.',
         ];
     }
 

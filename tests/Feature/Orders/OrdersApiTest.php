@@ -143,6 +143,45 @@ describe('con sesión', function () {
             $this->getJson('/api/orders?search='.urlencode('rosa 5577'))->assertJsonPath('total', 1);
         });
 
+        it('busca sin distinguir tildes ni mayúsculas', function () {
+            Order::factory()->for(Customer::factory()->create(['first_name' => 'José', 'last_name' => 'Peña']))->create();
+            Order::factory()->for(Customer::factory()->create(['first_name' => 'JOSUÉ', 'last_name' => 'Ruiz']))->create();
+            Order::factory()->for(Customer::factory()->create(['first_name' => 'Ana', 'last_name' => 'Pena']))->create();
+
+            $search = fn (string $q) => collect($this->getJson('/api/orders?search='.urlencode($q))->assertOk()->json('data'))
+                ->map(fn ($o) => $o['customer']['first_name'])->sort()->values()->all();
+
+            expect($search('jose'))->toBe(['José'])
+                ->and($search('JOSÉ PEÑA'))->toBe(['José'])
+                ->and($search('josue'))->toBe(['JOSUÉ'])
+                ->and($search('peña'))->toBe(['Ana', 'José'])
+                ->and($search('Jósé'))->toBe(['José']);
+        });
+
+        it('busca en las partidas: nombre del producto y notas', function () {
+            $vinil = Product::factory()->create(['name' => 'Vinil impreso']);
+            $neon = Product::factory()->create(['name' => 'Letrero neón']);
+            $mario = Customer::factory()->create(['first_name' => 'Mario']);
+            $withVinil = Order::factory()->for($mario)->create();
+            OrderItem::factory()->for($withVinil)->for($neon)->create(['notes' => null]);
+            OrderItem::factory()->for($withVinil)->for($vinil)->create(['notes' => null]);
+            $withNotes = Order::factory()->for(Customer::factory()->create(['first_name' => 'Lupe']))->create();
+            OrderItem::factory()->for($withNotes)->for($neon)->create(['notes' => 'Color azul eléctrico']);
+            $otherMario = Order::factory()->for($mario)->create();
+            OrderItem::factory()->for($otherMario)->for($neon)->create(['notes' => null]);
+
+            $ids = fn (string $q) => collect($this->getJson('/api/orders?search='.urlencode($q))->assertOk()->json('data'))
+                ->pluck('id')->sort()->values()->all();
+
+            expect($ids('vinil'))->toBe([$withVinil->id])
+                ->and($ids('NEON'))->toBe(collect([$withVinil->id, $withNotes->id, $otherMario->id])->sort()->values()->all())
+                ->and($ids('electrico'))->toBe([$withNotes->id])
+                // Cada palabra puede estar en el cliente o en cualquier partida
+                ->and($ids('mario vinil'))->toBe([$withVinil->id])
+                ->and($ids('vinil neón'))->toBe([$withVinil->id])
+                ->and($ids('lupe vinil'))->toBe([]);
+        });
+
         it('valida los filtros', function () {
             $this->getJson('/api/orders?from=ayer&per_page=500&payment_status=debe')
                 ->assertUnprocessable()

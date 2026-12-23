@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Search;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -52,7 +53,8 @@ class Customer extends Model
      *   compara solo los dígitos (los teléfonos viejos pudieron guardarse con
      *   espacios o guiones, antes de normalizarlos): "55 1234-56" encuentra "5512345678" y al revés.
      * - Si no, cada palabra debe estar en nombre, apellido, correo o teléfono,
-     *   en cualquier orden: "lopez ana", "ana 5512".
+     *   en cualquier orden: "lopez ana", "ana 5512". Sin distinguir mayúsculas ni
+     *   tildes (App\Support\Search): "jose" encuentra "José".
      */
     public function scopeMatching(Builder $query, string $search): void
     {
@@ -61,21 +63,28 @@ class Customer extends Model
             return;
         }
 
-        if (preg_match('/^[\d\s().+-]+$/', $search) && ($digits = preg_replace('/\D/', '', $search)) !== '') {
+        if (self::looksLikePhone($search)) {
+            $digits = preg_replace('/\D/', '', $search);
             $query->whereRaw(self::PHONE_DIGITS_SQL.' like ?', ["%{$digits}%"]);
 
             return;
         }
 
-        foreach (preg_split('/\s+/', $search) as $word) {
-            $like = "%{$word}%";
-            $query->where(fn ($q) => $q
-                ->where('first_name', 'like', $like)
-                ->orWhere('last_name', 'like', $like)
-                ->orWhere('email', 'like', $like)
-                ->orWhere('phone', 'like', $like)
-                ->orWhereRaw(self::PHONE_DIGITS_SQL.' like ?', [$like]));
+        foreach (Search::words($search) as $word) {
+            $query->matchingWord($word);
         }
+    }
+
+    /** Solo dígitos, espacios, `-`, `.`, `(`, `)` o `+`, con al menos un dígito. */
+    public static function looksLikePhone(string $search): bool
+    {
+        return (bool) preg_match('/^[\d\s().+-]+$/', $search) && preg_match('/\d/', $search);
+    }
+
+    /** Una palabra en nombre, apellido, correo o teléfono (con o sin separadores). */
+    public function scopeMatchingWord(Builder $query, string $word): void
+    {
+        Search::whereAnyContains($query, ['first_name', 'last_name', 'email', 'phone', self::PHONE_DIGITS_SQL], $word);
     }
 
     public function orders(): HasMany

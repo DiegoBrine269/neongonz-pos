@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Support\PrivateFiles;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Str;
@@ -76,6 +77,57 @@ class InvoiceGenerator
             'order' => $order,
             'business' => config('business'),
             'paymentMethods' => Payment::METHODS,
+            'productPhotos' => $this->productPhotos($order),
         ])->render();
+    }
+
+    /** Lado mayor (px) de las miniaturas de producto que se incrustan en el PDF. */
+    public const PHOTO_SIZE = 240;
+
+    /**
+     * Fotos de los productos de la cotización como data URI (`[product_id => uri]`).
+     * Se incrustan porque viven en el disco privado y dompdf no puede leerlas
+     * por URL; se reducen para que el PDF no pese.
+     *
+     * @return array<int, string>
+     */
+    private function productPhotos(Order $order): array
+    {
+        return $order->items
+            ->pluck('product')
+            ->filter(fn (?Product $product) => $product?->photo)
+            ->unique('id')
+            ->mapWithKeys(fn (Product $product) => [$product->id => $this->photoDataUri($product->photo)])
+            ->filter()
+            ->all();
+    }
+
+    /** Miniatura JPEG de la foto, o null si no se puede leer (el PDF sale sin ella). */
+    private function photoDataUri(string $path): ?string
+    {
+        $contents = rescue(fn () => PrivateFiles::disk()->get($path), report: false);
+        $image = $contents && function_exists('imagecreatefromstring')
+            ? @imagecreatefromstring($contents)
+            : false;
+
+        if (! $image) {
+            return null;
+        }
+
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $scale = min(1, self::PHOTO_SIZE / max($width, $height));
+        $thumbWidth = max(1, (int) round($width * $scale));
+        $thumbHeight = max(1, (int) round($height * $scale));
+
+        // Fondo blanco: JPEG no tiene transparencia (PNG/WebP con alfa)
+        $thumb = imagecreatetruecolor($thumbWidth, $thumbHeight);
+        imagefill($thumb, 0, 0, imagecolorallocate($thumb, 255, 255, 255));
+        imagecopyresampled($thumb, $image, 0, 0, 0, 0, $thumbWidth, $thumbHeight, $width, $height);
+
+        ob_start();
+        imagejpeg($thumb, null, 82);
+
+        return 'data:image/jpeg;base64,'.base64_encode(ob_get_clean());
     }
 }

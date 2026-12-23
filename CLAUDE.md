@@ -44,7 +44,7 @@ vendor/bin/pint app/Http/Controllers/OrdersController.php
 
 | Tabla | Columnas | Notas |
 |---|---|---|
-| `customers` | first_name, last_name, email?, phone | `phone` obligatorio: se guardan solo dígitos y los últimos 10 (`Customer::normalizePhone`, mutador del modelo y `prepareForValidation`; descarta `+52`); menos de 10 dígitos → 422. `email` opcional y único entre los que lo tienen. |
+| `customers` | first_name, last_name, email?, phone | `phone` obligatorio: se guardan solo dígitos y los últimos 10 (`Customer::normalizePhone`, mutador del modelo y `prepareForValidation`; descarta `+52`); menos de 10 dígitos → 422. **Único** (índice en BD y `Rule::unique` sobre el número ya normalizado: "55 1234-5678" choca con "5512345678"; 422 "Ya hay un cliente con este teléfono."). `email` opcional y único entre los que lo tienen. |
 | `orders` | customer_id, order_date, order_status_id, total, delivery_fee | "Cotización"/"orden". `total` = productos + `delivery_fee`. |
 | `order_statuses` | name, description? | Catálogo con IDs fijos (`OrderStatus::NAMES`, `OrderStatusSeeder`): 1 Pendiente de pago, 2 Por confirmar diseño, 3 En proceso, 4 Lista para entrega, 5 Finalizada, 6 Cancelada. |
 | `order_items` | order_id, product_id, quantity, width, height, unit_price, unit_cost, subtotal, notes?, artwork_file_path? | "Partidas". Medidas en cm; 0 si el producto no se cotiza por medidas. |
@@ -152,11 +152,11 @@ devuelve token. En pruebas, `User::factory()` es activo; `->inactive()` para lo 
 | POST | `/register` | Crea la cuenta inactiva: `{ user, message }`, sin token. |
 | POST | `/login`, `/logout` | Devuelve/revoca el token. `login` da 403 `inactive_user` si la cuenta no está autorizada. |
 | GET | `/user` | |
-| CRUD | `/customers` | `?search=` nombre, apellido, correo o teléfono (`Customer::scopeMatching`: cada palabra en cualquier campo; si parece teléfono, solo dígitos: "55 1234-56" encuentra "5512345678"). |
+| CRUD | `/customers` | `?search=` nombre, apellido, correo o teléfono (`Customer::scopeMatching`: cada palabra en cualquier campo, sin distinguir mayúsculas ni tildes con `App\Support\Search`; si parece teléfono, solo dígitos: "55 1234-56" encuentra "5512345678"). |
 | CRUD | `/products` | `?active=`, `?product_category_id=`, `?search=` (nombre o SKU). Foto por multipart. |
 | CRUD | `/product-categories`, `/units` | |
 | GET | `/order-statuses`, `/payment-methods` | `payment-methods`: `[{ value, label }]`. |
-| GET | `/orders` | Paginado. `?customer_id=`, `?order_status_id=`, `?from=`, `?to=`, `?payment_status=pending\|paid`, `?search=` (folio `#12` o cliente con `Customer::scopeMatching`), `?per_page=` (máx. 100). |
+| GET | `/orders` | Paginado. `?customer_id=`, `?order_status_id=`, `?from=`, `?to=`, `?payment_status=pending\|paid`, `?search=` (`Order::scopeMatching`: folio `#12`; teléfono del cliente por dígitos; o cada palabra en el cliente o en alguna partida —producto o notas—, sin distinguir mayúsculas ni tildes), `?per_page=` (máx. 100). |
 | POST | `/orders` | `items[]`, `payment` y `delivery` opcionales. Multipart si hay archivos de arte. |
 | GET | `/orders/{id}` | Detalle con cliente, estado, partidas, pagos, `paid` y entrega. |
 | PUT/PATCH | `/orders/{id}` | PUT: todo (partidas que no vengan se eliminan; `items.*.id` identifica las existentes). PATCH: solo lo que venga. |
@@ -210,6 +210,10 @@ Todo lo subido vive en el disco de `PRIVATE_FILES_DISK`, vía `App\Support\Priva
 - Vistas: `resources/views/pdf/invoice.blade.php` (encabezado con logo `public/img/logo.png`
   incrustado en base64, nombre, contacto, folio, estatus y fecha; cliente; entrega; partidas;
   totales; pagos) y `resources/views/pdf/partials/bank-details.blade.php` (pie con datos bancarios).
+- Columna "Imagen de ejemplo": la foto de cada producto se lee del disco privado y se incrusta como
+  miniatura JPEG (lado mayor `InvoiceGenerator::PHOTO_SIZE` = 240 px, fondo blanco; requiere GD) porque
+  dompdf no puede leer las URLs firmadas. Sin foto, o si no se puede leer, dice "Sin imagen".
+  Cambiar la foto de un producto no regenera los PDF ya guardados.
 - dompdf no entiende `oklch`: colores en hex (`BUSINESS_BRAND_COLOR`).
 
 ## Variables de entorno propias

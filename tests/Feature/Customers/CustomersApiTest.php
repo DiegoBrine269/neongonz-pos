@@ -2,6 +2,7 @@
 
 use App\Models\Customer;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
@@ -70,6 +71,14 @@ describe('con sesión', function () {
                 ->assertJsonPath('0.last_name', 'López');
             $this->getJson('/api/customers?search='.urlencode('ana 5533'))->assertJsonCount(1)
                 ->assertJsonPath('0.last_name', 'Ruiz');
+        });
+
+        it('busca sin distinguir tildes ni mayúsculas', function () {
+            Customer::factory()->create(['first_name' => 'José', 'last_name' => 'Núñez']);
+            Customer::factory()->create(['first_name' => 'Joel', 'last_name' => 'Ruiz']);
+
+            $this->getJson('/api/customers?search=jose')->assertJsonCount(1)->assertJsonPath('0.first_name', 'José');
+            $this->getJson('/api/customers?search='.urlencode('NUNEZ'))->assertJsonCount(1);
         });
     });
 
@@ -159,6 +168,23 @@ describe('con sesión', function () {
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['email']);
         });
+
+        it('no permite un teléfono que ya tiene otro cliente, aunque se capture con otro formato', function (string $phone) {
+            Customer::factory()->create(['phone' => '5512345678']);
+
+            $this->postJson('/api/customers', validCustomerPayload(['email' => null, 'phone' => $phone]))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone' => 'Ya hay un cliente con este teléfono.']);
+
+            expect(Customer::count())->toBe(1);
+        })->with(['igual' => ['5512345678'], 'con formato' => ['55 1234-5678'], 'con lada' => ['+52 55 1234 5678']]);
+
+        it('la base de datos también rechaza teléfonos repetidos', function () {
+            Customer::factory()->create(['phone' => '5512345678']);
+
+            expect(fn () => Customer::factory()->create(['phone' => '5512345678']))
+                ->toThrow(UniqueConstraintViolationException::class);
+        });
     });
 
     describe('GET /api/customers/{id}', function () {
@@ -215,6 +241,18 @@ describe('con sesión', function () {
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors(['email']);
         });
+
+        it('conserva su propio teléfono pero no puede tomar el de otro cliente', function () {
+            Customer::factory()->create(['phone' => '5599990000']);
+            $customer = Customer::factory()->create(['phone' => '5512345678', 'email' => 'ana@example.com']);
+
+            $this->putJson("/api/customers/{$customer->id}", validCustomerPayload(['first_name' => 'Ana María']))
+                ->assertOk();
+            $this->patchJson("/api/customers/{$customer->id}", ['phone' => '55 9999 0000'])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['phone' => 'Ya hay un cliente con este teléfono.']);
+            expect($customer->refresh()->phone)->toBe('5512345678');
+        });
     });
 
     describe('PATCH /api/customers/{id}', function () {
@@ -251,9 +289,26 @@ describe('con sesión', function () {
 
             (require database_path('migrations/2026_12_07_000002_normalize_customer_phones.php'))->up();
 
-            expect(DB::table('customers')->pluck('phone', 'id')->all())->toBe([
+            expect(DB::table('customers')->orderBy('id')->pluck('phone', 'id')->all())->toBe([
                 $withCode => '5512345678', $spaces => '5577778888', $clean => '5511112222',
             ]);
+        });
+
+        it('el teléfono único se agrega solo si no hay repetidos, y si los hay los lista', function () {
+            $migration = require database_path('migrations/2026_12_21_000001_make_customer_phone_unique.php');
+            $migration->down();
+            $insert = fn (string $phone) => DB::table('customers')->insert(['first_name' => 'A', 'last_name' => 'B', 'phone' => $phone]);
+            $insert('5512345678');
+            $insert('5512345678');
+            $insert('5599990000');
+
+            expect(fn () => $migration->up())
+                ->toThrow(RuntimeException::class, 'Hay teléfonos repetidos en customers: 5512345678 (2 clientes)');
+
+            DB::table('customers')->where('phone', '5512345678')->limit(1)->delete();
+            $migration->up();
+
+            expect(fn () => $insert('5599990000'))->toThrow(UniqueConstraintViolationException::class);
         });
     });
 

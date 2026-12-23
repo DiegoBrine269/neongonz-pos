@@ -132,6 +132,96 @@ describe('InvoiceGenerator', function () {
     });
 });
 
+/** Guarda una foto (PNG generado) en el disco privado y se la asigna al producto. */
+function giveProductPhoto(Product $product, int $width, int $height): void
+{
+    $image = imagecreatetruecolor($width, $height);
+    ob_start();
+    imagepng($image);
+    $path = Product::PHOTO_DIR."/foto-{$product->id}.png";
+    fakePrivateDisk()->put($path, ob_get_clean());
+    $product->photo = $path;
+    $product->save();
+}
+
+/** Data URIs de las imágenes incrustadas en el HTML del PDF. */
+function embeddedImages(string $html): array
+{
+    preg_match_all('/<img src="(data:image\/jpeg;base64,[^"]+)" alt="([^"]*)"/', $html, $matches);
+
+    return array_combine($matches[2], $matches[1]);
+}
+
+describe('imagen de ejemplo de los productos', function () {
+    beforeEach(function () {
+        $this->disk = fakePrivateDisk();
+    });
+
+    it('agrega la columna con la foto del producto incrustada y reducida', function () {
+        $order = invoiceOrder();
+        giveProductPhoto($order->items->first()->product, 1200, 600);
+
+        $html = app(InvoiceGenerator::class)->html($order->refresh());
+
+        expect($html)->toContain('Imagen de ejemplo')->not->toContain('Sin imagen');
+        $images = embeddedImages($html);
+        expect($images)->toHaveKey('Letrero neón');
+
+        // Miniatura JPEG con el lado mayor en PHOTO_SIZE y la proporción original
+        $data = base64_decode(substr($images['Letrero neón'], strlen('data:image/jpeg;base64,')));
+        [$width, $height, $type] = getimagesizefromstring($data);
+        expect([$width, $height, $type])->toBe([InvoiceGenerator::PHOTO_SIZE, InvoiceGenerator::PHOTO_SIZE / 2, IMAGETYPE_JPEG]);
+    });
+
+    it('no agranda las fotos pequeñas', function () {
+        $order = invoiceOrder();
+        giveProductPhoto($order->items->first()->product, 100, 80);
+
+        $images = embeddedImages(app(InvoiceGenerator::class)->html($order->refresh()));
+        $data = base64_decode(substr($images['Letrero neón'], strlen('data:image/jpeg;base64,')));
+
+        expect(array_slice(getimagesizefromstring($data), 0, 2))->toBe([100, 80]);
+    });
+
+    it('muestra "Sin imagen" en las partidas cuyo producto no tiene foto', function () {
+        $order = invoiceOrder();
+        $withPhoto = Product::factory()->create(['name' => 'Con foto']);
+        giveProductPhoto($withPhoto, 300, 300);
+        OrderItem::factory()->for($order)->for($withPhoto)->create();
+
+        $html = app(InvoiceGenerator::class)->html($order->refresh());
+
+        expect(array_keys(embeddedImages($html)))->toBe(['Con foto']);
+        expect(substr_count($html, 'Sin imagen'))->toBe(1);
+    });
+
+    it('si el archivo de la foto no existe o no es imagen, el PDF sale sin ella', function () {
+        $order = invoiceOrder();
+        $product = $order->items->first()->product;
+        $product->photo = 'products/no-existe.jpg';
+        $product->save();
+        $broken = Product::factory()->create(['name' => 'Dañada']);
+        $this->disk->put('products/danada.jpg', 'no soy una imagen');
+        $broken->photo = 'products/danada.jpg';
+        $broken->save();
+        OrderItem::factory()->for($order)->for($broken)->create();
+
+        $html = app(InvoiceGenerator::class)->html($order->refresh());
+
+        expect(embeddedImages($html))->toBe([]);
+        expect(substr_count($html, 'Sin imagen'))->toBe(2);
+    });
+
+    it('genera un PDF válido con las fotos', function () {
+        $order = invoiceOrder();
+        giveProductPhoto($order->items->first()->product, 800, 800);
+
+        $invoice = app(InvoiceGenerator::class)->generate($order->refresh());
+
+        expect($this->disk->get($invoice->file_path))->toStartWith('%PDF-')->toContain('/Subtype /Image');
+    });
+});
+
 describe('con sesión', function () {
     beforeEach(function () {
         Sanctum::actingAs(User::factory()->create());
